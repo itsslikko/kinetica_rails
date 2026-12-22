@@ -1,0 +1,33 @@
+# Kinetica: Rails settings (configurable in Luanti Settings -> All Settings -> Mods -> kinetica_rails)
+
+[Cabin & Riding]
+
+# Spawn grouped physical floor collision slabs so players can walk inside the train normally.
+kinetica_rails_enable_floor_collision (Enable walkable floor collision) bool true
+
+# Allow passengers and drivers to walk freely inside the train cabin while the train is moving.
+# When disabled, Cabin Walk Mode is only allowed while the train is stopped.
+kinetica_rails_walk_while_moving (Allow walking inside moving trains) bool true
+
+# Walking speed inside the train cabin (blocks per second).
+kinetica_rails_walk_speed (Cabin walk speed) float 3.2 1.0 6.0
+
+# Allow cycling Create-style Train Camera modes (Cab View / Outside Overview Cam) with Aux1 while seated.
+kinetica_rails_enable_camera_modes (Enable Train Camera Mode keybind) bool true
+
+[Coupling & Visuals]
+
+# Emit moving world light from carriages that contain lamps, lanterns, or glowstone (throttled for smooth FPS).
+kinetica_rails_enable_train_lights (Enable moving train lights) bool true
+
+# Show the live 3D iron-and-brass drawbar linking coupled carriages on curves.
+kinetica_rails_enable_drawbar (Show live 3D coupler drawbar) bool true
+
+# Maximum distance (in blocks) between two stopped wagons to couple with the Coupler Hook.
+kinetica_rails_coupler_max_dist (Coupler Hook max distance) float 8.0 2.0 16.0
+
+# Animate side coupling rods and pistons on Steam Triple bogies.
+kinetica_rails_enable_steam_rods (Animate Steam Triple rods) bool true
+
+# Spawn wheel spark particles when hard-braking.
+kinetica_rails_enable_brake_sparks (Enable brake sparks) bool true
