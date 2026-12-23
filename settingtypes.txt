@@ -1,8 +1,23 @@
 # Kinetica: Rails settings (configurable in Luanti Settings -> All Settings -> Mods -> kinetica_rails)
 
+[Train Assembly]
+
+# Require at least one Train Controls block when assembling a train at a Train Station.
+# When disabled, unpowered cargo or passenger wagons can be assembled and coupled to a locomotive later.
+kinetica_rails_require_controls (Require Train Controls to assemble) bool false
+
+# Maximum number of glued Train Bogies allowed on a single rigid carriage (default 2).
+kinetica_rails_max_bogies_per_carriage (Max bogies per carriage) int 2 1 8
+
+# Maximum wheelbase (in blocks) between the front-most and rear-most bogie of one rigid carriage.
+kinetica_rails_max_carriage_wheelbase (Max carriage wheelbase) int 12 2 24
+
+# Clear bumper-to-bumper gap (in blocks) left between coupled carriages (default 2.0).
+kinetica_rails_coupling_gap (Coupled carriage gap) float 2.0 0.0 4.0
+
 [Cabin & Riding]
 
-# Spawn grouped physical floor collision slabs so players can walk inside the train normally.
+# Spawn grouped physical floor collision slabs when a train is stopped so players can walk inside normally.
 kinetica_rails_enable_floor_collision (Enable walkable floor collision) bool true
 
 # Allow passengers and drivers to walk freely inside the train cabin while the train is moving.
@@ -23,8 +38,17 @@ kinetica_rails_enable_train_lights (Enable moving train lights) bool true
 # Show the live 3D iron-and-brass drawbar linking coupled carriages on curves.
 kinetica_rails_enable_drawbar (Show live 3D coupler drawbar) bool true
 
-# Maximum distance (in blocks) between two stopped wagons to couple with the Coupler Hook.
-kinetica_rails_coupler_max_dist (Coupler Hook max distance) float 8.0 2.0 16.0
+# Show hanging brake hoses and jumper cables beneath coupled carriages (purely visual, never blocks building).
+kinetica_rails_enable_coupler_cables (Show hanging coupler cables) bool true
+
+# Maximum bumper-to-bumper gap (in blocks) between two stopped wagons to couple with the Coupler Hook.
+kinetica_rails_coupler_max_dist (Coupler Hook max bumper gap) float 6.0 1.5 16.0
+
+# Emit speed-reactive billowing smoke plumes from Train Chimney blocks on assembled trains.
+kinetica_rails_enable_chimney_smoke (Enable Train Chimney smoke) bool true
+
+# Multiplier for Train Chimney smoke volume and emission rate (default 1.0).
+kinetica_rails_smoke_intensity (Train Chimney smoke intensity) float 1.0 0.2 2.0
 
 # Animate side coupling rods and pistons on Steam Triple bogies.
 kinetica_rails_enable_steam_rods (Animate Steam Triple rods) bool true

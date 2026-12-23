@@ -39,7 +39,7 @@ local CATEGORIES = {
     "Getting Started",
     "Bogies & Variants",
     "Stations & Controls",
-    "Tools & Track Layer",
+    "Tools & Coupling",
     API_CAT_NAME,
 }
 
@@ -48,24 +48,24 @@ local GUIDE_PAGES = {
         {
             id   = "kinetica_rails:train_station",
             name = "1. Quick Start",
-            desc = "Build custom Create-style voxel trains that run natively on AdvTrains tracks, curves, slopes, turnouts, signals, and schedules.\n\n5-Step Quick Start:\n1. Lay a straight, flat N/S/E/W AdvTrains track (12+ blocks long).\n2. Place a Train Station directly beside the track.\n3. Place a Train Bogie on the track and build your locomotive above it.\n4. Include a Train Controls block (and a Luxury Cushion or Train Seat) and Super Glue the entire carriage together.\n5. Right-Click the Train Station and click 'Assemble Train'!",
+            desc = "Build custom Create-style voxel trains that run natively on AdvTrains tracks, curves, slopes, turnouts, signals, and schedules.\n\n5-Step Quick Start:\n1. Lay a straight, flat N/S/E/W AdvTrains track (long enough for your full train).\n2. Place a Train Station directly beside the track (use 'Flip Direction' in the station menu to set forward facing).\n3. Place one or more Train Bogies on the track and build your carriage above them.\n4. Add a Train Controls block to make a drivable locomotive (optional for cargo or passenger cars that you plan to couple later), add seats, and Super Glue the carriage together.\n5. Right-Click the Train Station and click 'Assemble Train'!",
         },
         {
             id   = "kinetica_rails:train_controls",
             name = "2. Riding, Walk & Camera",
-            desc = "Driving Controls (Native AdvTrains HUD):\n• W / S: Accelerate / Coast (S reverses when stopped)\n• Space: Service Brake (S + Space = Emergency Brake)\n• A / D: Slide Open Left / Right Kinetica Sliding Doors\n• Aux1 (tap) or /kr_cam: Cycle Train Camera (Cab View / Outside Overview Cam)\n• C Key: Toggle 1st-person / 3rd-person view\n• Shift + Aux1: Exit the train\n\nCabin Walk Mode:\n• Press Space on any Passenger Cushion (or Sneak + Right-Click your seat/Train Controls) to stand up and walk freely inside with W/A/S/D!\n• Right-Click any Cushion (up to 24 per car) to sit there.\n• Right-Click any Kinetica Sliding Door to open/close it manually.\n• Walk out through an open door when stopped to step onto the platform.",
+            desc = "Driving Controls (Native AdvTrains HUD):\n• W / S: Accelerate / Coast (S reverses when stopped)\n• Space: Service Brake (S + Space = Emergency Brake)\n• A / D: Slide Open Left / Right Kinetica Sliding Doors\n• Aux1 (tap) or /kr_cam: Switch Train Camera (Cab View / Outside Overview Cam)\n• C Key: Toggle 1st-person / 3rd-person view\n• Shift + Aux1: Exit the train (steps onto open-door platforms automatically)\n\nCabin Walk Mode:\n• Press Space on any Passenger Cushion (or Sneak + Right-Click your seat/Train Controls) to stand up and walk freely inside with W/A/S/D!\n• Right-Click any Cushion (up to 24 per car) to sit there.\n• Right-Click any Kinetica Sliding Door to open/close it manually.\n• Walk out through an open door when stopped to step onto the platform.",
         },
         {
             id   = "kinetica_rails:coupler",
             name = "3. AdvTrains Tips",
-            desc = "Getting the Most Out of AdvTrains:\n\n• Trackworker Tool: Right-click tracks to rotate, Left-click to switch track variants (switches, crossings, bumpers).\n• Coupler Hook: Click Wagon A then Wagon B (both stopped, within max distance) to couple with a live 3D drawbar. Sneak + Click any coupled carriage to decouple cleanly!\n• Chunk Unloading: Your custom voxel train is saved inside AdvTrains's persistent wagon database and rebuilds automatically when you return or rejoin.\n• Signals & ATC: All standard AdvTrains Station Rails, ATC tracks, and Interlocking Signals work with Kinetica trains.",
+            desc = "Getting the Most Out of AdvTrains:\n\n• Trackworker Tool: Right-click tracks to rotate, Left-click to switch track variants (switches, crossings, bumpers).\n• Coupler Hook: Click Wagon A then Wagon B (both stopped, within max bumper gap) to couple with a live 3D drawbar. Sneak + Click any coupled carriage to decouple cleanly!\n• Cargo & Double Chests: Glue both halves of a Mineclonia double chest together; inventories, signs, and Kinetica Super Glue boxes are preserved across reloads and disassembly.\n• Chunk Unloading & Signals: Custom trains save inside AdvTrains's persistent wagon database and work with Station Rails, ATC tracks, and Interlocking Signals.",
         },
     },
     ["Bogies & Variants"] = {
         {
             id   = "kinetica_rails:train_bogie",
             name = "Standard Bogie (2-Axle)",
-            desc = "The primary craftable Train Bogie for everyday passenger and cab carriages.\n\nWrench Variant Cycling:\nOnly 1 Train Bogie recipe is needed in Survival — Right-Click any placed bogie with Kinetica's Wrench (or Sneak + Right-Click to go back) to cycle through all 5 Create-style variants!\n\nBuilding Tip:\n• Single-Bogie Car: Glue blocks above 1 bogie for compact cars.\n• Dual-Bogie Car: Glue 1 continuous floor across 2 bogies (2-12 blocks apart) and both bogies pivot independently on curves!",
+            desc = "The primary craftable Train Bogie for everyday passenger and cab carriages.\n\nWrench Variant Cycling:\nOnly 1 Train Bogie recipe is needed in Survival — Right-Click any placed bogie with Kinetica's Wrench (or Sneak + Right-Click to go back) to cycle through all 5 Create-style variants!\n\nBuilding Tip:\n• Single-Bogie Car: Glue blocks above 1 bogie for compact cars.\n• Multi-Bogie Car: Glue 1 continuous carriage across 2 or more bogies (default max 2, configurable up to 8 in Settings) and each bogie pivots independently on curves!",
         },
         {
             id   = "kinetica_rails:train_bogie_single_large",
@@ -92,24 +92,24 @@ local GUIDE_PAGES = {
         {
             id   = "kinetica_rails:train_station",
             name = "Train Station",
-            desc = "Place directly beside a flat, straight, cardinal (N/S/E/W) AdvTrains track to assemble and disassemble custom trains.\n\nAssemble Train:\n• Scans up to 6 coupled carriages (up to 12 bogies for Dual-Bogie cars) along the station track.\n• Requires at least one carriage with a Train Controls block.\n• Faces the direction you are looking when you click Assemble.\n• Preserves block metadata (inventories, signs, filters) and Super Glue boxes.\n\nDisassemble Train:\n• Bring your train to a complete stop (velocity = 0) at the station.\n• Click Disassemble Train to restore every carriage cleanly back into solid blocks, Train Bogies, and Super Glue boxes.",
+            desc = "Place directly beside a flat, straight, cardinal (N/S/E/W) AdvTrains track to assemble and disassemble custom trains.\n\nAssemble Train:\n• Scans symmetrically (+/- 36 blocks) along the station track for up to 6 carriages.\n• Supports Multi-Bogie carriages (default max 2 bogies/car; configurable up to 8 in Settings).\n• Unpowered cargo/passenger wagons can assemble without Train Controls (toggleable in Settings) and be coupled to a locomotive later.\n• Use 'Flip Direction' in the Station UI to lock and reverse forward assembly direction.\n• Preserves block metadata (inventories, signs, filters), Mineclonia double chests, and Super Glue boxes.\n\nDisassemble Train:\n• Bring your train to a complete stop (velocity = 0) at the station.\n• Click Disassemble Train to restore every carriage cleanly back into solid blocks, Train Bogies, and Super Glue boxes.",
         },
         {
             id   = "kinetica_rails:train_controls",
             name = "Train Controls",
-            desc = "Create-style brass-and-oak locomotive cab desk.\n\nHow it works:\n• Glue this block onto any carriage to promote it into a drivable Locomotive on assembly.\n• Place a Luxury Cushion (or standalone Train Seat) within 2.5 blocks behind it to bind that cushion as Driver Seat #1.\n• Right-Click the Train Controls desk on an assembled train to hop straight into the driver's seat!",
+            desc = "Create-style brass-and-oak locomotive cab desk.\n\nHow it works:\n• Glue this block onto any carriage to promote it into a drivable Locomotive on assembly (driving stays locked to carriages with Train Controls).\n• Optional for cargo or passenger cars unless 'Require Train Controls' is enabled in Settings.\n• Place a Luxury Cushion (or standalone Train Seat) within 2.5 blocks behind it to bind that cushion as Driver Seat #1.\n• Right-Click the Train Controls desk on an assembled train to hop straight into the driver's seat!",
+        },
+        {
+            id   = "kinetica_rails:train_chimney",
+            name = "Train Chimney",
+            desc = "Heavy cast-iron & brass steam locomotive smokestack.\n\nHow it works:\n• Glue one or more Train Chimneys onto your locomotive roof before assembling.\n• Outputs massive, billowing 8-frame pixel-art coal smoke that scales with train speed and chugs heavily when accelerating!\n• Right-Click a placed chimney before assembling to cycle modes: Heavy Black Coal Smoke / White Steam Plume / Smoke Off.\n• Stays clean and silent while building in-world; activates automatically once assembled.",
         },
     },
-    ["Tools & Track Layer"] = {
-        {
-            id   = "kinetica_rails:track_layer",
-            name = "Smart Track Layer",
-            desc = "Lay long AdvTrains runs, 45-degree diagonals, and 1:2 cardinal slopes point-to-point with a live hologram preview!\n\nControls:\n• Right-Click Point A: Lock start anchor (on ground or existing track).\n• Aim: Shows live green/red hologram preview line.\n• Right-Click Point B: Plots and places the track run automatically.\n• Sneak + Right-Click: Cancel Point A, or toggle Bridge Ballast Mode (auto-places gravel/cobble under airborne spans).\n\nSlope Rules:\n• Slopes run along cardinal N/S/E/W axes at max 1:2 grade (at least 2 horizontal blocks per 1 vertical block).\n• Consumes advtrains:dtrack_placer from inventory in Survival mode.",
-        },
+    ["Tools & Coupling"] = {
         {
             id   = "kinetica_rails:coupler",
             name = "Train Coupler Hook",
-            desc = "Couples and decouples stopped train carriages with a live 3D iron-and-brass drawbar that pivots smoothly around curves.\n\nControls:\n• Click Wagon A, then Click Wagon B (both completely stopped within range) to couple them into one train.\n• Sneak + Click any coupled carriage to decouple cleanly.\n• Sneak + Click air to clear your pending selection.",
+            desc = "Couples and decouples stopped train carriages with a live 3D iron-and-brass drawbar and hanging brake hoses/cables slung cleanly below the floor (both toggleable in Settings).\n\nControls:\n• Click anywhere on Wagon A, then anywhere on Wagon B (both stopped within the max bumper-to-bumper gap) to couple cleanly with a configurable 2-block gap.\n• Sneak + Click any coupled carriage to decouple cleanly.\n• Sneak + Click air to clear your pending selection.",
         },
         {
             id   = "kinetica_rails:guide_book",
@@ -325,37 +325,46 @@ end
 -- ============================================================================
 local function get_dynamic_telemetry(selected)
     local lines = {}
+    local req_ctrl    = core.settings:get_bool("kinetica_rails_require_controls", false)
+    local max_bogies  = tonumber(core.settings:get("kinetica_rails_max_bogies_per_carriage")) or 2
+    local max_wb      = tonumber(core.settings:get("kinetica_rails_max_carriage_wheelbase")) or 12
+    local floor_col   = core.settings:get_bool("kinetica_rails_enable_floor_collision", true)
     local walk_moving = core.settings:get_bool("kinetica_rails_walk_while_moving", true)
     local cam_modes   = core.settings:get_bool("kinetica_rails_enable_camera_modes", true)
     local drawbar     = core.settings:get_bool("kinetica_rails_enable_drawbar", true)
+    local cables      = core.settings:get_bool("kinetica_rails_enable_coupler_cables", true)
+    local c_gap       = tonumber(core.settings:get("kinetica_rails_coupling_gap")) or 2.0
+    local ch_smoke    = core.settings:get_bool("kinetica_rails_enable_chimney_smoke", true)
+    local sm_int      = tonumber(core.settings:get("kinetica_rails_smoke_intensity")) or 1.0
     local tlights     = core.settings:get_bool("kinetica_rails_enable_train_lights", true)
-    local coupler_d   = tonumber(core.settings:get("kinetica_rails_coupler_max_dist")) or 8.0
+    local coupler_d   = tonumber(core.settings:get("kinetica_rails_coupler_max_dist")) or 6.0
     local walk_spd    = tonumber(core.settings:get("kinetica_rails_walk_speed")) or 3.2
     local id          = selected and selected.id or ""
 
     if string.find(id, "train_bogie", 1, true) then
         local vid = kinetica_rails.get_bogie_variant and kinetica_rails.get_bogie_variant(id) or "standard"
         local min_sp = kinetica_rails.get_bogie_min_span and kinetica_rails.get_bogie_min_span(vid) or 1.5
-        lines[#lines + 1] = "• <b color=#1E1E1E>Min Carriage Span:</b> " .. tostring(min_sp * 2) .. " blocks"
+        lines[#lines + 1] = "• <b color=#1E1E1E>Min Carriage Length:</b> " .. tostring(min_sp * 2) .. " blocks (0.5-block span steps)"
+        lines[#lines + 1] = "• <b color=#1E1E1E>Max Bogies / Car:</b> " .. tostring(math.floor(max_bogies)) .. " (Wheelbase: 2 - " .. tostring(math.floor(max_wb)) .. " blocks)"
         lines[#lines + 1] = "• <b color=#1E1E1E>Max Seats / Car:</b> 24 Cushions"
-        lines[#lines + 1] = "• <b color=#1E1E1E>Dual-Bogie Wheelbase:</b> 2 - 12 blocks"
     elseif id == "kinetica_rails:train_station" then
         lines[#lines + 1] = "• <b color=#1E1E1E>Max Blocks / Car:</b> 384 blocks (radius 14)"
-        lines[#lines + 1] = "• <b color=#1E1E1E>Max Coupled Cars:</b> 6 carriages"
-        lines[#lines + 1] = "• <b color=#1E1E1E>Scan Range:</b> 36 blocks along track"
+        lines[#lines + 1] = "• <b color=#1E1E1E>Max Coupled Cars:</b> 6 carriages (+/- 36 block scan)"
+        lines[#lines + 1] = "• <b color=#1E1E1E>Require Controls:</b> " .. (req_ctrl and "Yes" or "Optional (cargo cars allowed)")
     elseif id == "kinetica_rails:train_controls" then
+        lines[#lines + 1] = "• <b color=#1E1E1E>Stopped Floor Collision:</b> " .. (floor_col and "Enabled" or "Disabled")
         lines[#lines + 1] = "• <b color=#1E1E1E>Cabin Walk (Moving):</b> " .. (walk_moving and "Enabled" or "Stopped Only") .. string.format(" (%.1f blk/s)", walk_spd)
         lines[#lines + 1] = "• <b color=#1E1E1E>Camera Modes (Aux1):</b> " .. (cam_modes and "Enabled (Cab / Outside)" or "Disabled")
         lines[#lines + 1] = "• <b color=#1E1E1E>Moving Train Lights:</b> " .. (tlights and "Enabled" or "Disabled")
-    elseif id == "kinetica_rails:track_layer" then
-        lines[#lines + 1] = "• <b color=#1E1E1E>Max Span:</b> 64 blocks per run"
-        lines[#lines + 1] = "• <b color=#1E1E1E>Preview Ray Range:</b> 48 blocks"
-        lines[#lines + 1] = "• <b color=#1E1E1E>Max Slope Grade:</b> 1:2 (cardinal N/S/E/W)"
+    elseif id == "kinetica_rails:train_chimney" then
+        lines[#lines + 1] = "• <b color=#1E1E1E>Chimney Smoke:</b> " .. (ch_smoke and "Enabled" or "Disabled")
+        lines[#lines + 1] = string.format("• <b color=#1E1E1E>Smoke Intensity:</b> %.1fx (speed & throttle scaled)", sm_int)
+        lines[#lines + 1] = "• <b color=#1E1E1E>Right-Click Modes:</b> Black Coal / White Steam / Off"
     elseif id == "kinetica_rails:coupler" then
-        lines[#lines + 1] = string.format("• <b color=#1E1E1E>Max Couple Distance:</b> %.1f blocks", coupler_d)
-        lines[#lines + 1] = "• <b color=#1E1E1E>Live 3D Drawbar:</b> " .. (drawbar and "Enabled" or "Disabled")
+        lines[#lines + 1] = string.format("• <b color=#1E1E1E>Coupled Car Gap:</b> %.1f blocks | <b color=#1E1E1E>Max Couple Reach:</b> %.1f blocks", c_gap, coupler_d)
+        lines[#lines + 1] = "• <b color=#1E1E1E>Live 3D Drawbar:</b> " .. (drawbar and "Enabled" or "Disabled") .. " | <b color=#1E1E1E>Hanging Cables:</b> " .. (cables and "Enabled" or "Disabled")
     else
-        lines[#lines + 1] = "• <b color=#1E1E1E>Version:</b> v" .. tostring(kinetica_rails.version or "0.8.8")
+        lines[#lines + 1] = "• <b color=#1E1E1E>Version:</b> v" .. tostring(kinetica_rails.version or "1.0.2")
         lines[#lines + 1] = "• <b color=#1E1E1E>Mode:</b> " .. (C.has_kinetica and "Kinetica Integration Active" or "Standalone AdvTrains Mode")
     end
 

@@ -1,9 +1,9 @@
 -- kinetica_rails/bogie.lua
 -- Low-Profile Create-Style Train Bogies (5 Variants), Wrench Variant Cycling,
--- True 3D Mesh / Glass / Pane / Sliding Door Rendering, Glowing Lamps + Moving
--- Train Lights, Kinetica Sliding Door AdvTrains + Manual Integration, Cabin Walk
--- Mode, 24-Seat Multi-Cushion Raycast Seating, Live 3D Coupler Drawbars, and
--- Dual-Bogie Articulation.
+-- 0.5-Block Wagon Spans, 1..N Multi-Bogie Curve Articulation, True 3D Mesh /
+-- Glass / Pane / Sliding Door / Airlike Chest Rendering, Glowing Lamps + Moving
+-- Train Lights, Stopped-Only Thin Floor Collision, AdvTrains Platform-Kick Exit,
+-- Cabin Walk Mode, 24-Seat Multi-Cushion Raycast Seating, and Live 3D Drawbars.
 
 -- ============================================================================
 -- TOP CONFIGURATION SECTION (Reads Luanti settingtypes.txt with clean defaults)
@@ -18,10 +18,15 @@ local CONFIG = {
     CABIN_WALK_SPEED           = tonumber(core.settings:get("kinetica_rails_walk_speed")) or 3.2,
     ENABLE_FLOOR_COLLISION     = core.settings:get_bool("kinetica_rails_enable_floor_collision", true),
     FLOOR_COLLIDER_MAX_TILE    = 3,     -- Max slab size (blocks) for grouped floor colliders
-    FLOOR_COLLIDER_MOVE_TICK   = 0.12,  -- Floor collider sync interval while train is moving
+    FLOOR_COLLIDER_THICKNESS   = 0.14,  -- Thin floor-cap thickness (blocks) at top of floor nodes
+    FLOOR_COLLIDER_STOP_DELAY  = 0.20,  -- Settle delay (sec) after stopping before spawning colliders
+    FLOOR_COLLIDER_ALLOW_ROOF  = false, -- Keep false so colliders spawn on interior/deck floors only
     ENABLE_CAMERA_MODES        = core.settings:get_bool("kinetica_rails_enable_camera_modes", true),
-    SEAT_BODY_Y_OFFSET         = -0.25, -- Fine-tunes seated player hip height on top of cushion
-    SEAT_EYE_ABOVE_CUSHION     = 0.95,  -- Seated 1st-person eye height above seat_ly (blocks)
+    SEAT_BODY_Y_OFFSET_MCL     = -0.15, -- Seated player hip offset on cushion in Mineclonia/VoxeLibre
+    SEAT_BODY_Y_OFFSET_MTG     = -0.25, -- Seated player hip offset on cushion in Minetest Game
+    SEAT_EYE_ABOVE_CUSHION_MCL = 1.25,  -- Seated 1st-person eye height above cushion node center in Mineclonia
+    SEAT_EYE_ABOVE_CUSHION_MTG = 1.20,  -- Seated 1st-person eye height above cushion node center in Minetest Game
+    WALK_FEET_Y_OFFSET         = -0.48, -- Standing feet offset inside Cabin Walk Mode (flush on cabin floor)
     SEAT_CLICK_RAY_DIST        = 6.5,   -- Max click distance for cushion/controls raycast
     CAM_OUTSIDE_ROOF_CLEARANCE = 2.5,   -- Outside Overview Cam clearance above carriage roof (blocks)
     CAM_OUTSIDE_BACK_EXTRA     = 4.0,   -- Outside Overview Cam pullback behind carriage rear (blocks)
@@ -30,13 +35,20 @@ local CONFIG = {
     TRAIN_LIGHT_LEVEL          = 13,    -- Light level emitted by invisible moving train light node
     TRAIN_LIGHT_TTL_SEC        = 2.0,   -- Auto-cleanup timer so train lights never get stuck
     ENABLE_DRAWBAR             = core.settings:get_bool("kinetica_rails_enable_drawbar", true),
+    ENABLE_COUPLER_CABLES      = core.settings:get_bool("kinetica_rails_enable_coupler_cables", true),
+    ENABLE_CHIMNEY_SMOKE       = core.settings:get_bool("kinetica_rails_enable_chimney_smoke", true),
+    SMOKE_INTENSITY            = math.max(0.2, math.min(2.0, tonumber(core.settings:get("kinetica_rails_smoke_intensity")) or 1.0)),
+    SMOKE_VIEW_DIST            = 56,    -- Skip chimney smoke emission if no player is within this radius
     ENABLE_BRAKE_SPARKS        = core.settings:get_bool("kinetica_rails_enable_brake_sparks", true),
-    ENABLE_LOCO_STEAM          = false, -- Steam puffs when accelerating (off by default)
     ENABLE_STEAM_RODS          = core.settings:get_bool("kinetica_rails_enable_steam_rods", true),
     ALLOW_WRENCH_VARIANT_CYCLE = true,  -- Right-click placed bogie with Wrench to cycle variants
     DOOR_SLIDE_TRAVEL          = 0.84,  -- Matches Kinetica sliding_doors.lua slide distance
     DOOR_SLIDE_SPEED           = 4.2,   -- Smooth door slide speed (fraction/sec)
-    WAGON_SPANS                = {1.5, 2.5, 3.5, 5.5, 7.5}, -- Half-lengths (3..15 block carriages)
+    -- 0.5-block half-length steps up to 13.5 (supports up to 25-block cars + 2-block coupling gap)
+    WAGON_SPANS                = {
+        1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5,
+        8.0, 8.5, 9.0, 9.5, 10.0, 10.5, 11.0, 11.5, 12.0, 12.5, 13.0, 13.5,
+    },
 }
 
 local C   = kinetica_rails.compat
@@ -218,7 +230,7 @@ function kinetica_rails.choose_wagon_span(half_len, variant_id)
     local min_sp = kinetica_rails.get_bogie_min_span(variant_id)
     local h = math.max(min_sp, half_len or 1.5)
     for _, sp in ipairs(CONFIG.WAGON_SPANS) do
-        if h <= sp + 0.1 then
+        if h <= sp + 0.05 then
             return sp
         end
     end
@@ -250,6 +262,10 @@ local function grid_key(ix, iy, iz)
     return ix .. "," .. iy .. "," .. iz
 end
 
+local function escape_combine_tex(tex)
+    return string.gsub(string.gsub(tex, "%^", "\\^"), ":", "\\:")
+end
+
 local function extract_node_tiles(tiles)
     if type(tiles) ~= "table" then return {"blank.png"} end
     local out = {}
@@ -257,7 +273,18 @@ local function extract_node_tiles(tiles)
         if type(t) == "string" then
             out[i] = t
         elseif type(t) == "table" and type(t.name) == "string" then
-            out[i] = t.name
+            local name = t.name
+            local anim = t.animation
+            if type(anim) == "table" then
+                if anim.type == "sheet_2d" and anim.frames_w and anim.frames_h then
+                    name = name .. "^[sheet:" .. tostring(anim.frames_w) .. "x" .. tostring(anim.frames_h) .. ":0,0"
+                elseif anim.type == "vertical_frames" then
+                    local aw = math.max(1, math.floor(tonumber(anim.aspect_w) or 16))
+                    local ah = math.max(1, math.floor(tonumber(anim.aspect_h) or 16))
+                    name = "[combine:" .. aw .. "x" .. ah .. ":0,0=" .. escape_combine_tex(name)
+                end
+            end
+            out[i] = name
         else
             out[i] = "blank.png"
         end
@@ -290,14 +317,7 @@ local function set_player_pose(player, pname, pose, attached)
 end
 
 -- ============================================================================
--- DIRECT RIGID WAGON SEATING + ZERO-JITTER NATIVE TRAIN CAMERA (Option 2)
--- • Character body attaches DIRECTLY to wle.object at exact cushion coords
---   so the player and carriage share one parent: 0 relative jitter, 0 extra
---   entity overhead, and 100% free 360-degree mouse look on curves.
--- • Cab View adds m.seat_ly into pure-vertical eye_offset ({0, dy, 0}) set
---   ONCE on mount so the camera sits cleanly at cushion height inside the cab.
--- • Outside Overview Cam uses a static pullback ({0, roof_dy, -back}) set ONCE
---   on toggle so Luanti natively orbits 360 degrees around the train at full FPS.
+-- DIRECT RIGID WAGON SEATING + ZERO-JITTER NATIVE TRAIN CAMERA
 -- ============================================================================
 local player_mounts  = {} -- [pname] = { wagon_id, seat_lx, seat_ly, seat_lz, y_off, roof_y, span, cam_mode, prev_aux1 }
 local active_walkers = {} -- [pname] = { wagon_id, x, y, z, pose }
@@ -337,47 +357,78 @@ local function compute_carriage_roof_y(kd, y_off)
     return max_y + 0.5 + (y_off or 0)
 end
 
+local function compute_carriage_half_width(kd)
+    local hw = 1.0
+    if kd and kd.blocks then
+        for _, b in ipairs(kd.blocks) do
+            if b.rel and b.rel.x then
+                local ax = math.abs(b.rel.x) + 0.5
+                if ax > hw then hw = ax end
+            end
+        end
+    end
+    return math.min(2.5, math.max(1.0, hw))
+end
+
 local function clamp(v, lo, hi)
     if v < lo then return lo end
     if v > hi then return hi end
     return v
 end
 
--- Applies native client-side eye_offset ONCE on mount or camera mode switch (0 server chasing!)
+local function get_default_eye_height()
+    return C.has_mcl and 1.625 or 1.47
+end
+
+local function get_seat_body_y_offset()
+    return C.has_mcl and (CONFIG.SEAT_BODY_Y_OFFSET_MCL or -0.15) or (CONFIG.SEAT_BODY_Y_OFFSET_MTG or -0.25)
+end
+
+local function get_seat_eye_above_cushion()
+    return C.has_mcl and (CONFIG.SEAT_EYE_ABOVE_CUSHION_MCL or 1.25) or (CONFIG.SEAT_EYE_ABOVE_CUSHION_MTG or 1.20)
+end
+
+-- Applies native client-side eye_offset ONCE on mount, camera toggle, or eye_height change
 local function update_player_eye_offsets(player, pname, m)
     if not player or not m then return end
 
     local props   = player:get_properties()
-    local base_eh = (props and props.eye_height) or 1.47
-    local cm      = CAMERA_MODES[m.cam_mode or 1] or CAMERA_MODES[1]
-    local wk      = active_walkers[pname]
-    local seat_ly = m.seat_ly or 1.0
+    local base_eh = (props and props.eye_height) or get_default_eye_height()
+    m.last_base_eh = base_eh
+
+    local cm = CAMERA_MODES[m.cam_mode or 1] or CAMERA_MODES[1]
+    local wk = active_walkers[pname]
 
     if wk and wk.wagon_id == m.wagon_id then
-        -- Cabin Walk Mode: lift camera from wagon origin up to standing cabin floor height
-        local walk_dy = seat_ly * 10
+        -- Cabin Walk Mode attaches the player to a live world-space ENT_SEAT_MOUNT positioned
+        -- directly at the walker's feet (wk.wy), so zero eye_offset gives exact standing height
+        -- and moves the camera smoothly with the player throughout the entire carriage.
         player:set_eye_offset(
-            {x = 0, y = walk_dy, z = 0},
-            {x = 0, y = walk_dy, z = 0},
-            {x = 0, y = walk_dy, z = 0}
+            {x = 0, y = 0, z = 0},
+            {x = 0, y = 0, z = 0},
+            {x = 0, y = 0, z = 0}
         )
         return
     end
 
+    local cushion_y = m.cushion_y or ((m.seat_ly or 1.0) - get_seat_body_y_offset())
+
     if cm.id == "outside" then
-        -- Smooth native 360-degree client orbit above & behind the carriage roof
         local target_y = (m.roof_y or 3.5) + (CONFIG.CAM_OUTSIDE_ROOF_CLEARANCE or 2.5)
         local fp_y     = (target_y - base_eh) * 10
         local fp_back  = ((m.span or 2.5) + (CONFIG.CAM_OUTSIDE_BACK_EXTRA or 4.0)) * 10
         local fp       = {x = 0, y = fp_y, z = -fp_back}
-        local tp       = {x = 0, y = clamp(seat_ly * 10 + 15, 10, 45), z = -5}
+        local tp       = {x = 0, y = clamp((cushion_y + 1.5 - base_eh) * 10 + 10, 10, 50), z = -5}
         player:set_eye_offset(fp, tp, tp)
         return
     end
 
-    -- Cab View (Inside): pure vertical offset lifted by seat_ly to sit cleanly at cushion height
-    local seat_dy = (seat_ly + (CONFIG.SEAT_EYE_ABOVE_CUSHION or 0.95) - base_eh) * 10
-    local tp_y    = clamp(seat_dy, -10, 40)
+    -- Cab View (Inside): anchored to cushion node center (decoupled from body hip offset)
+    -- so seated eyes clear the Train Controls desk and look cleanly out the cab windows
+    -- in both Mineclonia and Minetest Game.
+    local target_eye_y = cushion_y + get_seat_eye_above_cushion()
+    local seat_dy      = (target_eye_y - base_eh) * 10
+    local tp_y         = clamp(seat_dy + 3, -10, 50)
     player:set_eye_offset(
         {x = 0, y = seat_dy, z = 0},
         {x = 0, y = tp_y,    z = 0},
@@ -418,7 +469,58 @@ core.register_chatcommand("kr_cam", {
     end,
 })
 
+local function destroy_walk_mount(wk)
+    if wk and wk.mount_obj and wk.mount_obj:get_luaentity() then
+        wk.mount_obj:remove()
+    end
+    if wk then
+        wk.mount_obj = nil
+    end
+end
+
+local function sync_walk_mount(wk, parent_obj, wagon_yaw, dt)
+    if not wk or not wk.mount_obj or not wk.mount_obj:get_luaentity() then return end
+    if not parent_obj or not parent_obj:get_luaentity() then return end
+
+    local wpos = parent_obj:get_pos()
+    if not wpos then return end
+    local wvel = parent_obj:get_velocity() or {x = 0, y = 0, z = 0}
+    local wp   = local_to_wagon_world(wpos, wagon_yaw, wk.x, wk.wy, wk.z)
+
+    -- Include rotational tangential velocity when the carriage turns on curves
+    local rvx, rvz = 0, 0
+    if dt and dt > 0.001 and wk.last_yaw ~= nil then
+        local dyaw = wagon_yaw - wk.last_yaw
+        while dyaw >  math.pi do dyaw = dyaw - 2 * math.pi end
+        while dyaw < -math.pi do dyaw = dyaw + 2 * math.pi end
+        local omega = clamp(dyaw / dt, -4.0, 4.0)
+        local cy, sy = math.cos(wagon_yaw), math.sin(wagon_yaw)
+        rvx = (-wk.x * sy - wk.z * cy) * omega
+        rvz = ( wk.x * cy - wk.z * sy) * omega
+    end
+    wk.last_yaw = wagon_yaw
+
+    local wkv = wk.world_walk_vel or {x = 0, y = 0, z = 0}
+    wk.mount_obj:set_velocity({
+        x = wvel.x + rvx + wkv.x,
+        y = wvel.y + wkv.y,
+        z = wvel.z + rvz + wkv.z,
+    })
+
+    local cur = wk.mount_obj:get_pos()
+    if not cur or vector.distance(cur, wp) > 2.0 then
+        wk.mount_obj:set_pos(wp)
+    elseif vector.distance(cur, wp) > 0.004 then
+        wk.mount_obj:move_to(wp, true)
+    end
+end
+
 local function remove_player_mount(pname, player)
+    local wk = active_walkers[pname]
+    if wk then
+        destroy_walk_mount(wk)
+        active_walkers[pname] = nil
+    end
     local p = player or core.get_player_by_name(pname)
     if p then
         p:set_detach()
@@ -434,7 +536,7 @@ local function remove_player_mount(pname, player)
     player_mounts[pname] = nil
 end
 
-local function attach_player_via_mount(wle, player, pname, lx, ly, lz, eye_fp, eye_tp, pose, cam_mode)
+local function attach_player_via_mount(wle, player, pname, lx, ly, lz, cushion_y, pose, cam_mode)
     local wpos = wle.object:get_pos()
     if not wpos then return false end
     local data   = wle.id and advtrains.wagons[wle.id]
@@ -452,22 +554,47 @@ local function attach_player_via_mount(wle, player, pname, lx, ly, lz, eye_fp, e
         seat_lx   = lx,
         seat_ly   = ly,
         seat_lz   = lz,
+        cushion_y = cushion_y or (ly - get_seat_body_y_offset()),
         y_off     = y_off,
         roof_y    = roof_y,
         span      = wle.wagon_span or 2.5,
         cam_mode  = cm_idx,
-        prev_aux1 = true, -- prevent immediate re-trigger on the click frame
+        prev_aux1 = true,
     }
     player_mounts[pname] = m
 
-    -- Attach DIRECTLY to the AdvTrains wagon at exact local coordinates (ZERO drift, ZERO jitter!)
     player:set_detach()
     player:set_pos(wp)
-    player:set_attach(wle.object, "", {
-        x = lx * 10,
-        y = ly * 10,
-        z = lz * 10,
-    }, {x = 0, y = 0, z = 0}, true)
+
+    local wk = active_walkers[pname]
+    if wk and wk.wagon_id == wle.id then
+        -- Cabin Walk Mode: attach to a world-space ENT_SEAT_MOUNT so the player's
+        -- camera moves smoothly with them everywhere inside the carriage.
+        destroy_walk_mount(wk)
+        local mobj = core.add_entity(wp, ENT_SEAT_MOUNT, "walk_mount")
+        if mobj then
+            local mle = mobj:get_luaentity()
+            if mle then
+                mle._is_walk_mount = true
+                mle._pname         = pname
+                mle._wagon_id      = wle.id
+                mle._parent_obj    = wle.object
+            end
+            wk.mount_obj = mobj
+            wk.wy        = ly
+            wk.last_yaw  = yaw
+            sync_walk_mount(wk, wle.object, yaw, 0)
+            player:set_attach(mobj, "", {x = 0, y = 0, z = 0}, {x = 0, y = 0, z = 0}, true)
+        else
+            player:set_attach(wle.object, "", {x = lx * 10, y = ly * 10, z = lz * 10}, {x = 0, y = 0, z = 0}, true)
+        end
+    else
+        player:set_attach(wle.object, "", {
+            x = lx * 10,
+            y = ly * 10,
+            z = lz * 10,
+        }, {x = 0, y = 0, z = 0}, true)
+    end
 
     set_player_pose(player, pname, pose, true)
     update_player_eye_offsets(player, pname, m)
@@ -475,22 +602,159 @@ local function attach_player_via_mount(wle, player, pname, lx, ly, lz, eye_fp, e
 end
 
 local function update_wagon_mounts(self, dtime, data, train)
-    if not CONFIG.ENABLE_CAMERA_MODES then return end
     for pname, m in pairs(player_mounts) do
         if m.wagon_id == self.id then
             local p = core.get_player_by_name(pname)
             if p then
-                local pc = p:get_player_control()
-                local aux_only = (pc.aux1 == true) and (not pc.sneak)
-                if aux_only and not m.prev_aux1 and not active_walkers[pname] then
-                    cycle_player_camera(p, pname)
+                -- Keep seated eye offset accurate if game/mod updates player eye_height
+                if not active_walkers[pname] then
+                    local props = p:get_properties()
+                    local cur_eh = (props and props.eye_height) or get_default_eye_height()
+                    if m.last_base_eh and math.abs(cur_eh - m.last_base_eh) > 0.02 then
+                        update_player_eye_offsets(p, pname, m)
+                    end
                 end
-                m.prev_aux1 = (pc.aux1 == true)
+                if CONFIG.ENABLE_CAMERA_MODES then
+                    local pc = p:get_player_control()
+                    local aux_only = (pc.aux1 == true) and (not pc.sneak)
+                    if aux_only and not m.prev_aux1 and not active_walkers[pname] then
+                        cycle_player_camera(p, pname)
+                    end
+                    m.prev_aux1 = (pc.aux1 == true)
+                end
             else
-                player_mounts[pname] = nil
+                remove_player_mount(pname, nil)
             end
         end
     end
+end
+
+-- ============================================================================
+-- ADVTRAINS PLATFORM-KICK & SAFE EXIT POSITION RESOLVER
+-- ============================================================================
+local function is_passable_node(pos)
+    local n = core.get_node_or_nil(pos)
+    if not n or n.name == "air" then return true end
+    local def = core.registered_nodes[n.name]
+    return (not def) or (def.walkable == false)
+end
+
+local function evaluate_standable_spot(pos)
+    if not is_passable_node(pos) then return false, false end
+    if not is_passable_node({x = pos.x, y = pos.y + 1, z = pos.z}) then return false, false end
+    local below = {x = pos.x, y = pos.y - 1, z = pos.z}
+    local bn = core.get_node_or_nil(below)
+    if not bn or bn.name == "air" or bn.name == "ignore" then return false, false end
+    local bdef = core.registered_nodes[bn.name]
+    if not bdef or bdef.walkable == false then return false, false end
+    local is_plat = (core.get_item_group(bn.name, "platform") > 0)
+    return true, is_plat
+end
+
+local function search_side_exit(wpos, yaw, side, half_w, y_off, z_candidates)
+    local best_plat, best_ground = nil, nil
+    local lat_dists = { half_w + 0.9, half_w + 1.5, half_w + 0.45 }
+    local y_offsets = { 1, 0, 2, -1, -2 }
+
+    for _, lz in ipairs(z_candidates) do
+        for _, ld in ipairs(lat_dists) do
+            local lx = side * ld
+            local wp = local_to_wagon_world(wpos, yaw, lx, y_off, lz)
+            local rx, ry, rz = math.floor(wp.x + 0.5), math.floor(wp.y + 0.5), math.floor(wp.z + 0.5)
+            for _, dy in ipairs(y_offsets) do
+                local cand = {x = rx, y = ry + dy, z = rz}
+                local ok, is_plat = evaluate_standable_spot(cand)
+                if ok then
+                    local out = {x = cand.x, y = cand.y - 0.45, z = cand.z}
+                    if is_plat then
+                        return out, true
+                    elseif not best_ground then
+                        best_ground = out
+                    end
+                end
+            end
+        end
+    end
+    return best_plat or best_ground, false
+end
+
+-- Preserves AdvTrains platform-kick behavior when doors are open or exiting at a station,
+-- while allowing interior cabin stand-up when stopped with doors closed & floor collision on.
+local function resolve_safe_get_off_pos(self, data, train, m)
+    local wpos = self.object and self.object:get_pos()
+    if not wpos then return nil end
+
+    local yaw   = (self.object and self.object:get_yaw()) or self.old_yaw or 0
+    local kd    = data and data.kinetica_data
+    local y_off = (kd and kd.y_shift ~= nil) and kd.y_shift or CONFIG.BOGIE_Y_VISUAL_OFFSET
+    local speed = train and math.abs(train.velocity or 0) or 0
+    local fct   = (data and data.wagon_flipped) and -1 or 1
+    local half_w = compute_carriage_half_width(kd)
+
+    -- 1. Check AdvTrains open door side (train.door_open: -1 left, +1 right)
+    local open_side = (train and train.door_open or 0) * fct
+    local z_cands = {}
+    if open_side ~= 0 and self._kr_doors then
+        for _, d in ipairs(self._kr_doors) do
+            if d.side == open_side and d.rel_pos then
+                z_cands[#z_cands + 1] = d.rel_pos.z
+                break
+            end
+        end
+    elseif open_side == 0 and self._kr_doors then
+        -- Also honor manually opened Kinetica sliding doors on one side
+        local manual_side = nil
+        for _, d in ipairs(self._kr_doors) do
+            if d.side ~= 0 and (d.cur_open == true or (d.cur_frac or 0) >= 0.5) then
+                if manual_side == nil then
+                    manual_side = d.side
+                    if d.rel_pos then z_cands[#z_cands + 1] = d.rel_pos.z end
+                elseif manual_side ~= d.side then
+                    manual_side = 0
+                end
+            end
+        end
+        if manual_side and manual_side ~= 0 then
+            open_side = manual_side
+        end
+    end
+
+    if m and m.seat_lz then z_cands[#z_cands + 1] = m.seat_lz end
+    z_cands[#z_cands + 1] = 0
+
+    -- 2. If doors are open on a side (AdvTrains station stop / ATC kick / manual door), kick to platform!
+    if open_side ~= 0 then
+        local plat_pos = search_side_exit(wpos, yaw, open_side, half_w, y_off, z_cands)
+        if plat_pos then return plat_pos end
+        -- Fallback step just outside the open door even over drop-offs
+        return local_to_wagon_world(wpos, yaw, open_side * (half_w + 0.9), y_off + 0.55, z_cands[1] or 0)
+    end
+
+    -- 3. If stopped with doors closed: prefer adjacent AdvTrains platform if floor collision is off,
+    --    otherwise stand inside the cabin on the stopped floor collider (or platform if standing next to one).
+    if speed < 0.05 then
+        if not CONFIG.ENABLE_FLOOR_COLLISION or not self._kr_floor_slabs or #self._kr_floor_slabs == 0 then
+            for _, side in ipairs({1, -1}) do
+                local pos_s, is_plat = search_side_exit(wpos, yaw, side, half_w, y_off, z_cands)
+                if pos_s and is_plat then return pos_s end
+            end
+            for _, side in ipairs({1, -1}) do
+                local pos_s = search_side_exit(wpos, yaw, side, half_w, y_off, z_cands)
+                if pos_s then return pos_s end
+            end
+        end
+        if m then
+            return local_to_wagon_world(wpos, yaw, m.seat_lx, m.seat_ly + 0.35, m.seat_lz)
+        end
+        return {x = wpos.x, y = wpos.y + 1.2, z = wpos.z}
+    end
+
+    -- 4. Moving train emergency bail-out: place cleanly beside track so player isn't trapped in mid-air
+    for _, side in ipairs({1, -1}) do
+        local pos_s = search_side_exit(wpos, yaw, side, half_w, y_off, z_cands)
+        if pos_s then return pos_s end
+    end
+    return local_to_wagon_world(wpos, yaw, half_w + 0.8, y_off + 0.8, 0)
 end
 
 -- ============================================================================
@@ -517,16 +781,23 @@ end
 local function get_player_camera_eye(wle, player)
     local pname   = player:get_player_name()
     local props   = player:get_properties()
-    local base_eh = (props and props.eye_height) or 1.47
+    local base_eh = (props and props.eye_height) or get_default_eye_height()
     local m       = player_mounts[pname]
     local wpos    = wle.object and wle.object:get_pos()
 
     if m and m.wagon_id == wle.id and wpos then
         local wk = active_walkers[pname]
         if wk and wk.wagon_id == wle.id then
-            return {x = wpos.x, y = wpos.y + (m.seat_ly or 1.0) + base_eh, z = wpos.z}
+            local mpos = wk.mount_obj and wk.mount_obj:get_pos()
+            if mpos then
+                return {x = mpos.x, y = mpos.y + base_eh, z = mpos.z}
+            end
+            local yaw = wle.object:get_yaw() or wle.old_yaw or 0
+            local wp = local_to_wagon_world(wpos, yaw, wk.x, wk.wy or m.seat_ly or 1.0, wk.z)
+            return {x = wp.x, y = wp.y + base_eh, z = wp.z}
         end
-        return {x = wpos.x, y = wpos.y + (m.seat_ly or 1.0) + (CONFIG.SEAT_EYE_ABOVE_CUSHION or 0.95), z = wpos.z}
+        local cushion_y = m.cushion_y or ((m.seat_ly or 1.0) - get_seat_body_y_offset())
+        return {x = wpos.x, y = wpos.y + cushion_y + get_seat_eye_above_cushion(), z = wpos.z}
     end
 
     local ppos = player:get_pos()
@@ -593,14 +864,43 @@ local function find_raycasted_seat_index(wle, player)
     return best_idx, best_loc
 end
 
--- Lightweight self-cleaning stub for legacy seat_mount entities
+-- Live Cabin Walk Mode camera mount (tracks the walker smoothly in world space;
+-- legacy/orphan instances without "walk_mount" staticdata self-remove immediately)
 core.register_entity(ENT_SEAT_MOUNT, {
     initial_properties = {
         physical = false, collide_with_objects = false, pointable = false,
         visual = "cube", visual_size = {x = 0.01, y = 0.01, z = 0.01},
         is_visible = false, static_save = false,
     },
-    on_activate = function(self) self.object:remove() end,
+    on_activate = function(self, staticdata)
+        if staticdata ~= "walk_mount" then
+            self.object:remove()
+            return
+        end
+        self._is_walk_mount = true
+        self.object:set_armor_groups({immortal = 1})
+        self.object:set_acceleration({x = 0, y = 0, z = 0})
+    end,
+    on_step = function(self, dtime)
+        if not self._is_walk_mount then
+            self.object:remove()
+            return
+        end
+        local pname = self._pname
+        local wk = pname and active_walkers[pname]
+        local p  = pname and core.get_player_by_name(pname)
+        if not p or not wk or wk.mount_obj ~= self.object
+           or not self._parent_obj or not self._parent_obj:get_luaentity() then
+            if wk and wk.mount_obj == self.object then
+                wk.mount_obj = nil
+            end
+            self.object:remove()
+            return
+        end
+        local wle = self._parent_obj:get_luaentity()
+        local yaw = self._parent_obj:get_yaw() or (wle and wle.old_yaw) or 0
+        sync_walk_mount(wk, self._parent_obj, yaw, dtime)
+    end,
 })
 
 -- ============================================================================
@@ -642,7 +942,6 @@ end
 local function ensure_light_anchors(kd)
     if not kd then return nil end
     if kd.light_anchors ~= nil then return kd.light_anchors end
-    -- Lazy-compute for trains assembled before v0.8.8
     local lights = {}
     for _, b in ipairs(kd.blocks or {}) do
         local def = core.registered_nodes[b.name]
@@ -707,7 +1006,6 @@ local function update_wagon_lights(self, dtime, data, train)
                 core.get_node_timer(cell):start(CONFIG.TRAIN_LIGHT_TTL_SEC or 2.0)
                 self._kr_light_nodes[idx] = cell
             else
-                -- Refresh TTL so parked illuminated trains stay lit
                 if core.get_node(cell).name == "air" then
                     core.set_node(cell, {name = NODE_TRAIN_LIGHT})
                 end
@@ -723,9 +1021,14 @@ local function update_wagon_lights(self, dtime, data, train)
 end
 
 -- ============================================================================
--- GROUPED PHYSICAL FLOOR COLLIDERS (physical = true + collide_with_objects = true)
+-- STOPPED-ONLY THIN FLOOR COLLIDERS
+-- Spawned ONLY while the train is completely stopped so players can walk
+-- inside normally without creating invisible curve walls or AdvTrains moving
+-- object-collision crashes (trainlogic.lua:821).
 -- ============================================================================
 local function compute_floor_cbox(sx, sz, yaw)
+    local thick = math.max(0.06, math.min(0.45, CONFIG.FLOOR_COLLIDER_THICKNESS or 0.14))
+    local y_bot = 0.5 - thick
     local ac = math.abs(math.cos(yaw or 0))
     local as = math.abs(math.sin(yaw or 0))
     local hx, hz
@@ -736,13 +1039,20 @@ local function compute_floor_cbox(sx, sz, yaw)
     else
         local rx = (sx * ac + sz * as) * 0.42
         local rz = (sx * as + sz * ac) * 0.42
-        hx = math.max(0.45, math.min(math.max(sx, sz) * 0.5, rx))
-        hz = math.max(0.45, math.min(math.max(sx, sz) * 0.5, rz))
+        hx = math.max(0.42, math.min(math.max(sx, sz) * 0.5, rx))
+        hz = math.max(0.42, math.min(math.max(sx, sz) * 0.5, rz))
     end
-    return {-hx, -0.5, -hz, hx, 0.5, hz}
+    return {-hx, y_bot, -hz, hx, 0.5, hz}
 end
 
 local function build_grouped_floor_slabs(blocks, solid_grid, z_half)
+    local min_y, max_y = 999, -999
+    for _, b in ipairs(blocks) do
+        local iy = math.floor(b.rel.y + 0.5)
+        if iy < min_y then min_y = iy end
+        if iy > max_y then max_y = iy end
+    end
+
     local by_y = {}
     for _, b in ipairs(blocks) do
         local ix = math.floor(b.rel.x + 0.5)
@@ -750,8 +1060,13 @@ local function build_grouped_floor_slabs(blocks, solid_grid, z_half)
         local iz = math.floor(b.rel.z + z_half + 0.5)
         local gk = grid_key(ix, iy, iz)
         if solid_grid[gk] and not solid_grid[grid_key(ix, iy + 1, iz)] then
-            by_y[iy] = by_y[iy] or {}
-            by_y[iy][ix .. "," .. iz] = {x = ix, z = iz}
+            local is_roof = (not CONFIG.FLOOR_COLLIDER_ALLOW_ROOF)
+                and (max_y >= min_y + 2)
+                and (iy >= max_y)
+            if not is_roof then
+                by_y[iy] = by_y[iy] or {}
+                by_y[iy][ix .. "," .. iz] = {x = ix, z = iz}
+            end
         end
     end
 
@@ -799,46 +1114,93 @@ local function build_grouped_floor_slabs(blocks, solid_grid, z_half)
     return slabs
 end
 
-local function update_wagon_floor_colliders(self, dtime, train)
-    if not self._kr_colliders or #self._kr_colliders == 0 then return end
-    local wpos = self.object:get_pos()
-    if not wpos then return end
-    local yaw   = self.object:get_yaw() or self.old_yaw or 0
-    local speed = train and math.abs(train.velocity or 0) or 0
-
-    if speed > 0.05 then
-        self._kr_fc_acc = (self._kr_fc_acc or 0) + (dtime or 0)
-        if self._kr_fc_acc < (CONFIG.FLOOR_COLLIDER_MOVE_TICK or 0.12) then return end
-        self._kr_fc_acc = 0
-    else
-        self._kr_fc_acc = 0
-    end
-
-    local dist = self._kr_fc_pos and vector.distance(wpos, self._kr_fc_pos) or 999
-    local moved = (dist > 0.02) or (math.abs(yaw - (self._kr_fc_yaw or 99)) > 0.02)
-    if not moved then return end
-
-    local yaw_box_dirty = (not self._kr_fc_box_yaw) or (math.abs(yaw - self._kr_fc_box_yaw) > 0.16)
-    local use_interp = (speed > 0.05) and (dist < 4.0)
-
-    for _, fc in ipairs(self._kr_colliders) do
-        if fc.obj and fc.obj:get_luaentity() then
-            local wp = local_to_wagon_world(wpos, yaw, fc.lx, fc.ly, fc.lz)
-            if use_interp then
-                fc.obj:move_to(wp, true)
-            else
-                fc.obj:set_pos(wp)
-                fc.obj:set_velocity({x = 0, y = 0, z = 0})
-            end
-            if yaw_box_dirty then
-                fc.obj:set_properties({collisionbox = compute_floor_cbox(fc.sx, fc.sz, yaw)})
+local function clear_wagon_floor_colliders(self)
+    if self._kr_colliders then
+        for _, fc in ipairs(self._kr_colliders) do
+            if fc.obj and fc.obj:get_luaentity() then
+                fc.obj:remove()
             end
         end
     end
+    self._kr_colliders = {}
+    self._kr_fc_pos    = nil
+    self._kr_fc_yaw    = nil
+end
 
-    self._kr_fc_pos = vector.new(wpos.x, wpos.y, wpos.z)
-    self._kr_fc_yaw = yaw
-    if yaw_box_dirty then self._kr_fc_box_yaw = yaw end
+local function spawn_wagon_floor_colliders(self)
+    clear_wagon_floor_colliders(self)
+    if not CONFIG.ENABLE_FLOOR_COLLISION then return end
+    local slabs = self._kr_floor_slabs
+    if not slabs or #slabs == 0 then return end
+    local wpos = self.object and self.object:get_pos()
+    if not wpos then return end
+    local yaw   = self.object:get_yaw() or self.old_yaw or 0
+    local y_off = self._kr_y_off or CONFIG.BOGIE_Y_VISUAL_OFFSET
+
+    local colliders = {}
+    for _, sl in ipairs(slabs) do
+        local ly = sl.cy + y_off
+        local wp = local_to_wagon_world(wpos, yaw, sl.cx, ly, sl.cz)
+        local fobj = core.add_entity(wp, ENT_FLOOR_COLLIDER)
+        if fobj then
+            local fle = fobj:get_luaentity()
+            if fle then fle.parent_obj = self.object end
+            fobj:set_properties({
+                collisionbox = compute_floor_cbox(sl.sx, sl.sz, yaw),
+            })
+            colliders[#colliders + 1] = {
+                obj = fobj,
+                lx  = sl.cx,
+                ly  = ly,
+                lz  = sl.cz,
+                sx  = sl.sx,
+                sz  = sl.sz,
+            }
+        end
+    end
+    self._kr_colliders = colliders
+    self._kr_fc_pos    = vector.new(wpos.x, wpos.y, wpos.z)
+    self._kr_fc_yaw    = yaw
+end
+
+local function update_wagon_floor_colliders(self, dtime, train)
+    if not CONFIG.ENABLE_FLOOR_COLLISION then
+        if self._kr_colliders and #self._kr_colliders > 0 then
+            clear_wagon_floor_colliders(self)
+        end
+        return
+    end
+    if not self._kr_floor_slabs or #self._kr_floor_slabs == 0 then return end
+
+    local speed = train and math.abs(train.velocity or 0) or 0
+    local tar   = train and math.abs(train.tarvelocity or 0) or 0
+    local moving = (speed >= 0.02) or (tar >= 0.05 and (train.lever or 3) >= 3)
+
+    if moving then
+        self._kr_fc_stop_acc = 0
+        if self._kr_colliders and #self._kr_colliders > 0 then
+            clear_wagon_floor_colliders(self)
+        end
+        return
+    end
+
+    -- Train is stopped: spawn thin floor-only colliders after brief settle delay
+    if not self._kr_colliders or #self._kr_colliders == 0 then
+        self._kr_fc_stop_acc = (self._kr_fc_stop_acc or 0) + (dtime or 0)
+        if self._kr_fc_stop_acc >= (CONFIG.FLOOR_COLLIDER_STOP_DELAY or 0.20) then
+            spawn_wagon_floor_colliders(self)
+        end
+        return
+    end
+
+    -- Resync only if the stopped carriage shifted (e.g. after coupling/decoupling)
+    local wpos = self.object:get_pos()
+    if not wpos then return end
+    local yaw = self.object:get_yaw() or self.old_yaw or 0
+    local dist = self._kr_fc_pos and vector.distance(wpos, self._kr_fc_pos) or 999
+    if dist > 0.05 or math.abs(yaw - (self._kr_fc_yaw or 99)) > 0.05 then
+        spawn_wagon_floor_colliders(self)
+    end
 end
 
 core.register_entity(ENT_FLOOR_COLLIDER, {
@@ -846,7 +1208,7 @@ core.register_entity(ENT_FLOOR_COLLIDER, {
         physical             = true,
         collide_with_objects = true,
         pointable            = false,
-        collisionbox         = {-0.5, -0.5, -0.5, 0.5, 0.5, 0.5},
+        collisionbox         = {-0.5, 0.36, -0.5, 0.5, 0.5, 0.5},
         visual               = "cube",
         visual_size          = {x = 0.05, y = 0.05, z = 0.05},
         textures             = {"blank.png","blank.png","blank.png","blank.png","blank.png","blank.png"},
@@ -877,7 +1239,6 @@ core.register_entity(ENT_FLOOR_COLLIDER, {
 core.register_on_leaveplayer(function(player)
     if player then
         local pn = player:get_player_name()
-        active_walkers[pn] = nil
         remove_player_mount(pn, player)
     end
 end)
@@ -885,7 +1246,6 @@ end)
 core.register_on_dieplayer(function(player)
     if player then
         local pn = player:get_player_name()
-        active_walkers[pn] = nil
         remove_player_mount(pn, player)
     end
 end)
@@ -897,13 +1257,12 @@ local function exit_cabin_walk(player, pname, teleport_pos)
     local exit_pos = teleport_pos
     if not exit_pos and m and m.wagon_id then
         local wle = advtrains.get_wagon_entity(m.wagon_id)
-        local wpos = wle and wle.object and wle.object:get_pos()
-        local yaw  = (wle and (wle.object and wle.object:get_yaw() or wle.old_yaw)) or 0
-        if wpos then
-            exit_pos = local_to_wagon_world(wpos, yaw, m.seat_lx, m.seat_ly + 0.35, m.seat_lz)
+        local data = advtrains.wagons[m.wagon_id]
+        local train = data and data.train_id and advtrains.trains[data.train_id]
+        if wle then
+            exit_pos = resolve_safe_get_off_pos(wle, data, train, m)
         end
     end
-    active_walkers[pname] = nil
     advtrains.player_to_train_mapping[pname] = nil
     advtrains.clear_driver_hud(pname)
     remove_player_mount(pname, player)
@@ -934,7 +1293,6 @@ local function enter_cabin_walk(wle, player, start_loc)
         return false
     end
 
-    -- Vacate any seat currently held on this wagon
     local cur_seat = wle:get_seatno(pname)
     if cur_seat then
         data.seatp[cur_seat] = nil
@@ -942,25 +1300,33 @@ local function enter_cabin_walk(wle, player, start_loc)
         advtrains.clear_driver_hud(pname)
     end
 
+    if active_walkers[pname] then
+        destroy_walk_mount(active_walkers[pname])
+    end
+
     local kd    = data.kinetica_data
     local y_off = (kd and kd.y_shift ~= nil) and kd.y_shift or CONFIG.BOGIE_Y_VISUAL_OFFSET
     local lx    = start_loc and start_loc.x or 0
     local ly    = start_loc and start_loc.y or 1.0
     local lz    = start_loc and start_loc.z or 0
+    local wy    = ly + (CONFIG.WALK_FEET_Y_OFFSET or -0.48) + y_off
 
     active_walkers[pname] = {
-        wagon_id = wle.id,
-        x        = lx,
-        y        = ly,
-        z        = lz,
-        pose     = "stand",
+        wagon_id       = wle.id,
+        x              = lx,
+        y              = ly,
+        z              = lz,
+        wy             = wy,
+        pose           = "stand",
+        mount_obj      = nil,
+        world_walk_vel = {x = 0, y = 0, z = 0},
     }
     advtrains.player_to_train_mapping[pname] = data.train_id
 
     attach_player_via_mount(
         wle, player, pname,
-        lx, ly - 0.45 + y_off, lz,
-        {x = 0, y = 0, z = 0}, {x = 0, y = 0, z = 0}, "stand"
+        lx, wy, lz,
+        ly + y_off, "stand", 1
     )
     core.chat_send_player(pname,
         "[Kinetica Rails] Cabin Walk Mode: W/A/S/D to walk | Right-Click Cushion/Controls/Doors | Shift+Aux1 to exit")
@@ -983,6 +1349,7 @@ local function handle_seat_click(wle, clicker, target_idx, target_loc)
     end
 
     if active_walkers[pname] then
+        destroy_walk_mount(active_walkers[pname])
         active_walkers[pname] = nil
     end
     wle:get_on(clicker, target_idx)
@@ -1137,19 +1504,16 @@ core.register_entity(ENT_CHILD_VIS, {
         local wle = self.parent_obj:get_luaentity()
         if not wle or not wle.id then return end
 
-        -- 1. Manual toggle of Kinetica Sliding Doors on the train
         if self.door_index then
             toggle_train_sliding_door(wle, self.door_index, clicker)
             return
         end
 
-        -- 2. Sitting on any Luxury Cushion or taking Train Controls
         if self.seat_index then
             handle_seat_click(wle, clicker, self.seat_index, self.local_pos)
             return
         end
 
-        -- 3. Fallback to wagon raycast / smart boarding
         if wle.on_rightclick then
             wle:on_rightclick(clicker)
         end
@@ -1157,10 +1521,11 @@ core.register_entity(ENT_CHILD_VIS, {
 })
 
 -- ============================================================================
--- VISUAL REBUILD, COLLISION GRID, WHEEL SPIN, DOORS, WALK & LIVE DRAWBAR
+-- VISUAL REBUILD, 1..N BOGIE RIGGING, FLOOR SLABS, DOORS, WALK & LIVE DRAWBAR
 -- ============================================================================
 local function clear_wagon_children(self)
     clear_wagon_lights(self)
+    clear_wagon_floor_colliders(self)
     if self._kr_children then
         for _, obj in ipairs(self._kr_children) do
             if obj and obj:get_luaentity() then
@@ -1173,24 +1538,21 @@ local function clear_wagon_children(self)
         self._kr_drawbar:set_detach()
         self._kr_drawbar:remove()
     end
-    if self._kr_colliders then
-        for _, fc in ipairs(self._kr_colliders) do
-            if fc.obj and fc.obj:get_luaentity() then
-                fc.obj:remove()
-            end
-        end
+    if self._kr_cables and self._kr_cables:get_luaentity() then
+        self._kr_cables:set_detach()
+        self._kr_cables:remove()
     end
-    self._kr_children   = {}
-    self._kr_bogies     = {}
-    self._kr_doors      = {}
-    self._kr_colliders  = {}
-    self._kr_fc_pos     = nil
-    self._kr_fc_yaw     = nil
-    self._kr_fc_box_yaw = nil
-    self._kr_fc_acc     = 0
-    self._kr_drawbar    = nil
-    self._kr_solid_grid = {}
-    self._kr_floor_grid = {}
+    self._kr_children    = {}
+    self._kr_bogies      = {}
+    self._kr_doors       = {}
+    self._kr_floor_slabs = {}
+    self._kr_fc_stop_acc = 0
+    self._kr_drawbar     = nil
+    self._kr_cables      = nil
+    self._kr_smoke_acc   = 0
+    self._kr_chug_phase  = 0
+    self._kr_solid_grid  = {}
+    self._kr_floor_grid  = {}
 end
 
 local function attach_bogie_rig(self, pos, z_off, variant_id, children)
@@ -1286,11 +1648,25 @@ local function rebuild_wagon_visuals(self)
     local bogies   = {}
     local doors    = {}
 
-    if kd and kd.dual_bogie and kd.half_wb and kd.half_wb > 0.25 and kd.bogies and #kd.bogies == 2 then
-        self.wheel_positions = { kd.half_wb, -kd.half_wb }
+    -- Generalized 1..N bogie rigging (supports single, dual, and multi-bogie carriages)
+    if kd and kd.bogies and #kd.bogies > 0 then
+        local min_bz, max_bz = kd.bogies[1].z_off or 0, kd.bogies[1].z_off or 0
         for _, binfo in ipairs(kd.bogies) do
-            local rig = attach_bogie_rig(self, pos, binfo.z_off, binfo.variant, children)
+            local bz  = binfo.z_off or 0
+            local vid = binfo.variant or kd.bogie_variant or "standard"
+            if bz < min_bz then min_bz = bz end
+            if bz > max_bz then max_bz = bz end
+            local rig = attach_bogie_rig(self, pos, bz, vid, children)
             if rig then bogies[#bogies + 1] = rig end
+        end
+
+        if kd.wheel_positions and #kd.wheel_positions == 2
+           and math.abs(kd.wheel_positions[1] - kd.wheel_positions[2]) > 0.25 then
+            self.wheel_positions = { kd.wheel_positions[1], kd.wheel_positions[2] }
+        elseif #kd.bogies >= 2 and (max_bz - min_bz) > 0.25 then
+            self.wheel_positions = { max_bz, min_bz }
+        else
+            self.wheel_positions = nil
         end
     else
         self.wheel_positions = nil
@@ -1308,10 +1684,24 @@ local function rebuild_wagon_visuals(self)
     end
 
     ensure_light_anchors(kd)
+    if kd.chimneys == nil then
+        local found_ch = {}
+        for _, b in ipairs(kd.blocks or {}) do
+            if b.rel and kinetica_rails.is_train_chimney and kinetica_rails.is_train_chimney(b.name) then
+                local cmode = (b.meta and b.meta.fields and b.meta.fields.smoke_mode) or "black"
+                found_ch[#found_ch + 1] = {
+                    x = norm_zero(b.rel.x), y = norm_zero(b.rel.y), z = norm_zero(b.rel.z),
+                    mode = cmode,
+                }
+            end
+        end
+        kd.chimneys = found_ch
+    end
 
     local blocks = kd.blocks
     local y_off  = (kd.y_shift ~= nil) and kd.y_shift or CONFIG.BOGIE_Y_VISUAL_OFFSET
     local z_half = kd.z_half_shift and 0.5 or 0.0
+    self._kr_y_off = y_off
 
     -- Build local occupancy & floor grid for Cabin Walk Mode + pane orientation
     local solid_grid = {}
@@ -1332,7 +1722,6 @@ local function rebuild_wagon_visuals(self)
     self._kr_solid_grid = solid_grid
     self._kr_z_half     = z_half
 
-    -- Build normalized seat lookup map (works for both integer and .5 odd-wheelbase coords, avoids -0.0 mismatch!)
     local seat_lookup = {}
     if kd.seats and #kd.seats > 0 then
         for idx, s in ipairs(kd.seats) do
@@ -1395,6 +1784,7 @@ local function rebuild_wagon_visuals(self)
         local vis_name   = b.name
         local real_z     = b.rel.z - z_half
         local bdef       = core.registered_nodes[b.name]
+        local airlike_fb = C.get_airlike_visual_fallback and C.get_airlike_visual_fallback(b.name) or nil
         local is_mesh    = bdef and bdef.drawtype == "mesh" and type(bdef.mesh) == "string" and bdef.mesh ~= ""
         local is_door    = C.is_sliding_door(b.name)
         local is_pane    = C.is_glass_pane(b.name)
@@ -1403,7 +1793,12 @@ local function rebuild_wagon_visuals(self)
         local is_seat    = C.is_seat_node(b.name)
         local light_glow = (bdef and (bdef.light_source or 0) > 0) and math.min(14, bdef.light_source) or 0
 
-        local child = core.add_entity(pos, ENT_CHILD_VIS, (is_mesh or is_door or is_pane or is_glass) and "" or vis_name)
+        local nb_vis = (not airlike_fb and not is_mesh and not is_door and not is_pane and not is_glass
+            and not is_seat and not is_ctrl and C.resolve_nodebox_visual)
+            and C.resolve_nodebox_visual(bdef, b.param2) or nil
+        local is_nb_cube = (nb_vis ~= nil and nb_vis.mode == "cube")
+        local skip_wield = (airlike_fb ~= nil) or is_mesh or is_door or is_pane or is_glass or is_nb_cube
+        local child = core.add_entity(pos, ENT_CHILD_VIS, skip_wield and "" or vis_name)
         if child then
             local bkey = fmt_key(b.rel.x, b.rel.y, real_z)
             local sidx = seat_lookup[bkey]
@@ -1417,7 +1812,23 @@ local function rebuild_wagon_visuals(self)
             local euler = (pt2 == "facedir" or pt2 == "colorfacedir")
                 and C.facedir_to_euler(b.param2) or {x = 0, y = 0, z = 0}
 
-            if is_door then
+            if airlike_fb then
+                -- Visible cube fallback for Mineclonia airlike chest nodes during contraption movement
+                child:set_properties({
+                    visual            = airlike_fb.visual or "cube",
+                    visual_size       = airlike_fb.visual_size or {x = 0.875, y = 0.875, z = 0.875},
+                    textures          = airlike_fb.textures,
+                    use_texture_alpha = false,
+                    glow              = light_glow,
+                    pointable         = false,
+                })
+                child:set_attach(self.object, "", {
+                    x = b.rel.x * 10,
+                    y = (b.rel.y + y_off) * 10,
+                    z = real_z * 10,
+                }, euler)
+
+            elseif is_door then
                 local dinfo = C.get_sliding_door_info(b.name) or {prefix = b.name, part = "bot", hinge = "l", open = false}
                 local d_tiles = expand_6_tiles(bdef and bdef.tiles)
                 local p2 = (b.param2 or 0) % 4
@@ -1526,7 +1937,25 @@ local function rebuild_wagon_visuals(self)
                     z = real_z * 10,
                 }, euler)
 
+            elseif is_nb_cube then
+                -- Flush nodebox cube (keeps buttons, trapdoors, plates, carpets, slabs against walls/floors)
+                local nb_tiles = expand_6_tiles(bdef and bdef.tiles)
+                child:set_properties({
+                    visual            = "cube",
+                    visual_size       = nb_vis.size,
+                    textures          = nb_tiles,
+                    use_texture_alpha = true,
+                    glow              = light_glow,
+                    pointable         = false,
+                })
+                child:set_attach(self.object, "", {
+                    x = (b.rel.x + nb_vis.center.x) * 10,
+                    y = (b.rel.y + nb_vis.center.y + y_off) * 10,
+                    z = (real_z  + nb_vis.center.z) * 10,
+                }, nb_vis.euler)
+
             else
+                local off = (nb_vis and nb_vis.mode == "offset_wield" and nb_vis.offset) or {x = 0, y = 0, z = 0}
                 child:set_properties({
                     visual       = "wielditem",
                     wield_item   = vis_name,
@@ -1537,9 +1966,9 @@ local function rebuild_wagon_visuals(self)
                     selectionbox = is_seat and {-0.5, -0.5, -0.5, 0.5, 0.15, 0.5} or {-0.5, -0.5, -0.5, 0.5, 0.5, 0.5},
                 })
                 child:set_attach(self.object, "", {
-                    x = b.rel.x * 10,
-                    y = (b.rel.y + y_off) * 10,
-                    z = real_z * 10,
+                    x = (b.rel.x + off.x) * 10,
+                    y = (b.rel.y + off.y + y_off) * 10,
+                    z = (real_z  + off.z) * 10,
                 }, euler)
             end
 
@@ -1550,33 +1979,13 @@ local function rebuild_wagon_visuals(self)
     self._kr_children = children
     self._kr_doors    = doors
 
-    -- Spawn grouped walkable physical floor colliders (unattached so players can stand/walk on them!)
-    local colliders = {}
-    if CONFIG.ENABLE_FLOOR_COLLISION and blocks and #blocks > 0 then
-        local yaw = self.object:get_yaw() or self.old_yaw or 0
-        local slabs = build_grouped_floor_slabs(blocks, solid_grid, z_half)
-        for _, sl in ipairs(slabs) do
-            local ly = sl.cy + y_off
-            local wp = local_to_wagon_world(pos, yaw, sl.cx, ly, sl.cz)
-            local fobj = core.add_entity(wp, ENT_FLOOR_COLLIDER)
-            if fobj then
-                local fle = fobj:get_luaentity()
-                if fle then fle.parent_obj = self.object end
-                fobj:set_properties({
-                    collisionbox = compute_floor_cbox(sl.sx, sl.sz, yaw),
-                })
-                colliders[#colliders + 1] = {
-                    obj = fobj,
-                    lx  = sl.cx,
-                    ly  = ly,
-                    lz  = sl.cz,
-                    sx  = sl.sx,
-                    sz  = sl.sz,
-                }
-            end
-        end
+    -- Pre-compute floor slab layout; update_wagon_floor_colliders spawns them ONLY when stopped
+    if blocks and #blocks > 0 then
+        self._kr_floor_slabs = build_grouped_floor_slabs(blocks, solid_grid, z_half)
+    else
+        self._kr_floor_slabs = {}
     end
-    self._kr_colliders = colliders
+    self._kr_fc_stop_acc = 0
 end
 
 -- Helper: check if a local cabin coordinate (lx, ly, lz) is walkable for Cabin Walk Mode
@@ -1632,12 +2041,14 @@ local function step_cabin_walkers(self, dt, data, train, wagon_yaw)
         if wk.wagon_id == self.id then
             local p = core.get_player_by_name(pname)
             if not p then
+                destroy_walk_mount(wk)
                 active_walkers[pname] = nil
             else
                 local pc = p:get_player_control()
                 if pc.aux1 and pc.sneak then
                     exit_cabin_walk(p, pname, nil)
                 elseif speed > 0.05 and not CONFIG.ALLOW_WALK_WHILE_MOVING then
+                    destroy_walk_mount(wk)
                     active_walkers[pname] = nil
                     local seated = false
                     for sno, sdef in ipairs(self.seats or {}) do
@@ -1649,6 +2060,7 @@ local function step_cabin_walkers(self, dt, data, train, wagon_yaw)
                     end
                     if not seated then exit_cabin_walk(p, pname, nil) end
                 else
+                    local prev_x, prev_z = wk.x, wk.z
                     local fwd_in   = (pc.up and 1 or 0) - (pc.down and 1 or 0)
                     local right_in = (pc.right and 1 or 0) - (pc.left and 1 or 0)
                     if fwd_in ~= 0 or right_in ~= 0 then
@@ -1684,26 +2096,35 @@ local function step_cabin_walkers(self, dt, data, train, wagon_yaw)
                         end
 
                         if active_walkers[pname] then
+                            local wy = wk.y + (CONFIG.WALK_FEET_Y_OFFSET or -0.48) + y_off
+                            wk.wy = wy
                             local m = player_mounts[pname]
-                            local wy = wk.y - 0.45 + y_off
                             if m then
                                 m.seat_lx = wk.x
                                 m.seat_ly = wy
                                 m.seat_lz = wk.z
                             end
-                            p:set_attach(self.object, "", {
-                                x = wk.x * 10,
-                                y = wy * 10,
-                                z = wk.z * 10,
-                            }, {x = 0, y = 0, z = 0}, true)
+                            local mdx = (wk.x - prev_x) / math.max(dt, 0.01)
+                            local mdz = (wk.z - prev_z) / math.max(dt, 0.01)
+                            local cy, sy = math.cos(wagon_yaw), math.sin(wagon_yaw)
+                            wk.world_walk_vel = {
+                                x = mdx * cy - mdz * sy,
+                                y = 0,
+                                z = mdx * sy + mdz * cy,
+                            }
+                            sync_walk_mount(wk, self.object, wagon_yaw, dt)
                             if wk.pose ~= "walk" then
                                 wk.pose = "walk"
                                 set_player_pose(p, pname, "walk", true)
                             end
                         end
-                    elseif wk.pose ~= "stand" then
-                        wk.pose = "stand"
-                        set_player_pose(p, pname, "stand", true)
+                    else
+                        wk.world_walk_vel = {x = 0, y = 0, z = 0}
+                        sync_walk_mount(wk, self.object, wagon_yaw, dt)
+                        if wk.pose ~= "stand" then
+                            wk.pose = "stand"
+                            set_player_pose(p, pname, "stand", true)
+                        end
                     end
                 end
             end
@@ -1759,74 +2180,346 @@ local function step_sliding_doors(self, dt, data, train)
     end
 end
 
+local function clear_coupler_visuals(self)
+    if self._kr_drawbar and self._kr_drawbar:get_luaentity() then
+        self._kr_drawbar:set_detach()
+        self._kr_drawbar:remove()
+    end
+    if self._kr_cables and self._kr_cables:get_luaentity() then
+        self._kr_cables:set_detach()
+        self._kr_cables:remove()
+    end
+    self._kr_drawbar       = nil
+    self._kr_cables        = nil
+    self._kr_db_yaw        = nil
+    self._kr_db_gap        = nil
+    self._kr_db_sign       = nil
+    self._kr_last_next_wid = nil
+end
+
+-- Resolve actual carriage body half-length (derives lazily from saved blocks if missing)
+local function resolve_coupler_pin_offset(wle, wdata)
+    local kd = wdata and wdata.kinetica_data
+    local body_hl = kd and type(kd.body_half_len) == "number" and kd.body_half_len or nil
+    if (not body_hl or body_hl <= 0.25) and kd and kd.blocks and #kd.blocks > 0 then
+        local min_z, max_z = 999, -999
+        for _, blk in ipairs(kd.blocks) do
+            if blk.rel and blk.rel.z then
+                if blk.rel.z < min_z then min_z = blk.rel.z end
+                if blk.rel.z > max_z then max_z = blk.rel.z end
+            end
+        end
+        if min_z <= max_z then
+            body_hl = math.max(math.abs(min_z), math.abs(max_z)) + 0.5
+            kd.body_half_len = body_hl
+        end
+    end
+    if body_hl and body_hl > 0.25 then
+        -- Inset 0.30 blocks into the carriage underframe so both ends bolt solidly to the bogies/beams
+        return math.max(0.45, body_hl - 0.30)
+    end
+    local span = (wle and wle.wagon_span) or 1.5
+    return math.max(0.45, span - 0.85)
+end
+
+-- Determine which local end (+1 front or -1 rear) of wagon A faces toward world point B
+local function pick_facing_end_sign(p_a, yaw_a, p_b)
+    local fx, fz = -math.sin(yaw_a), math.cos(yaw_a)
+    local dx, dz = p_b.x - p_a.x, p_b.z - p_a.z
+    return ((dx * fx + dz * fz) >= 0) and 1 or -1
+end
+
 local function step_live_drawbar(self, data, train, wagon_yaw)
-    if not CONFIG.ENABLE_DRAWBAR or not data or not train then return end
+    if (not CONFIG.ENABLE_DRAWBAR and not CONFIG.ENABLE_COUPLER_CABLES) or not data or not train then
+        clear_coupler_visuals(self)
+        return
+    end
     local idx = data.pos_in_trainparts
     local parts = train.trainparts
     if not idx or not parts or idx >= #parts then
-        if self._kr_drawbar and self._kr_drawbar:get_luaentity() then
-            self._kr_drawbar:set_detach()
-            self._kr_drawbar:remove()
-        end
-        self._kr_drawbar = nil
+        clear_coupler_visuals(self)
         return
     end
 
-    local next_wid = parts[idx + 1]
-    local next_le  = next_wid and advtrains.get_wagon_entity(next_wid)
+    local next_wid  = parts[idx + 1]
+    local next_le   = next_wid and advtrains.get_wagon_entity(next_wid)
+    local next_data = next_wid and advtrains.wagons and advtrains.wagons[next_wid]
     local p1 = self.object:get_pos()
     local p2 = next_le and next_le.object and next_le.object:get_pos()
-    if not p1 or not p2 then return end
+    if not p1 or not p2 then
+        clear_coupler_visuals(self)
+        return
+    end
 
-    local span1 = self.wagon_span or 1.5
-    local span2 = next_le.wagon_span or 1.5
-    local pin1_off = math.max(0.5, span1 - 0.5)
-    local pin2_off = math.max(0.5, span2 - 0.5)
+    local y1 = self.object:get_yaw() or wagon_yaw or 0
+    local y2 = next_le.object:get_yaw() or next_le.old_yaw or y1
 
-    local y1 = wagon_yaw
-    local y2 = next_le.old_yaw or next_le.object:get_yaw() or y1
+    -- Flip-proof facing-end detection: works identically whether either wagon is flipped or reversed!
+    local sign1 = pick_facing_end_sign(p1, y1, p2)
+    local sign2 = pick_facing_end_sign(p2, y2, p1)
+
+    local pin1_off = resolve_coupler_pin_offset(self, data)
+    local pin2_off = resolve_coupler_pin_offset(next_le, next_data)
+
+    local f1x, f1z = -math.sin(y1), math.cos(y1)
+    local f2x, f2z = -math.sin(y2), math.cos(y2)
     local rpin = {
-        x = p1.x + math.sin(y1) * pin1_off,
-        y = p1.y + 0.15,
-        z = p1.z - math.cos(y1) * pin1_off,
+        x = p1.x + f1x * (sign1 * pin1_off),
+        y = p1.y + 0.28,
+        z = p1.z + f1z * (sign1 * pin1_off),
     }
     local fpin = {
-        x = p2.x - math.sin(y2) * pin2_off,
-        y = p2.y + 0.15,
-        z = p2.z + math.cos(y2) * pin2_off,
+        x = p2.x + f2x * (sign2 * pin2_off),
+        y = p2.y + 0.28,
+        z = p2.z + f2z * (sign2 * pin2_off),
     }
 
     local vx, vz = fpin.x - rpin.x, fpin.z - rpin.z
     local gap = math.sqrt(vx * vx + vz * vz)
-    if gap < 0.15 or gap > 6.0 then return end
+    if gap < 0.20 or gap > 10.0 then
+        clear_coupler_visuals(self)
+        return
+    end
 
-    local target_yaw = math.atan2(vx, -vz)
-    local dy = target_yaw - y1
-    while dy >  math.pi do dy = dy - 2 * math.pi end
-    while dy < -math.pi do dy = dy + 2 * math.pi end
-    local deg = math.max(-60, math.min(60, -dy * (180 / math.pi)))
+    -- Transform (vx, vz) into Wagon 1 local space so the attach rotation is 100% exact on all curves & flips
+    local cy, sy = math.cos(y1), math.sin(y1)
+    local lx =  vx * cy + vz * sy
+    local lz = -vx * sy + vz * cy
+    local t_exact  = math.atan2(-lx, -lz)
+    local base_rad = (sign1 < 0) and 0.0 or math.pi
+    local dt_ang   = t_exact - base_rad
+    while dt_ang >  math.pi do dt_ang = dt_ang - 2 * math.pi end
+    while dt_ang < -math.pi do dt_ang = dt_ang + 2 * math.pi end
+    local bend_deg = math.max(-60, math.min(60, dt_ang * (180 / math.pi)))
+    local deg      = ((sign1 < 0) and 0 or 180) + bend_deg
 
-    if not self._kr_drawbar or not self._kr_drawbar:get_luaentity() then
-        local db = core.add_entity(p1, ENT_BOGIE_PART)
-        if db then
-            local dle = db:get_luaentity()
-            if dle then dle.parent_obj = self.object end
-            db:set_properties({
-                mesh        = "kinetica_rails_drawbar.obj",
-                textures    = {"kinetica_rails_bogie.png"},
-                visual_size = {x = 10, y = 10, z = gap * 10},
-            })
-            db:set_attach(self.object, "", {x = 0, y = 1.5, z = -pin1_off * 10}, {x = 0, y = deg, z = 0})
-            self._kr_drawbar = db
-            self._kr_db_yaw  = deg
-            self._kr_db_gap  = gap
-        end
-    else
-        if math.abs(deg - (self._kr_db_yaw or 0)) > 0.35 or math.abs(gap - (self._kr_db_gap or 0)) > 0.05 then
-            self._kr_db_yaw = deg
-            self._kr_db_gap = gap
+    local attach_z = sign1 * pin1_off * 10
+    local dirty = (not self._kr_db_yaw)
+        or (self._kr_last_next_wid ~= next_wid)
+        or (self._kr_db_sign ~= sign1)
+        or math.abs(deg - self._kr_db_yaw) > 0.35
+        or math.abs(gap - (self._kr_db_gap or 0)) > 0.04
+
+    -- 1. Heavy Gunmetal & Brass Coupler Rod (sockets solidly into both bogies/underframes)
+    if CONFIG.ENABLE_DRAWBAR then
+        local rod_y = 2.8 -- +0.28 blocks above rail (aligned with bogie bolster & frame)
+        if not self._kr_drawbar or not self._kr_drawbar:get_luaentity() then
+            local db = core.add_entity(p1, ENT_BOGIE_PART)
+            if db then
+                local dle = db:get_luaentity()
+                if dle then dle.parent_obj = self.object end
+                db:set_properties({
+                    mesh             = "kinetica_rails_drawbar.obj",
+                    textures         = {"kinetica_rails_cables.png"},
+                    visual_size      = {x = 10, y = 10, z = gap * 10},
+                    backface_culling = false,
+                })
+                db:set_attach(self.object, "", {x = 0, y = rod_y, z = attach_z}, {x = 0, y = deg, z = 0})
+                self._kr_drawbar = db
+                dirty = true
+            end
+        elseif dirty then
             self._kr_drawbar:set_properties({visual_size = {x = 10, y = 10, z = gap * 10}})
-            self._kr_drawbar:set_attach(self.object, "", {x = 0, y = 1.5, z = -pin1_off * 10}, {x = 0, y = deg, z = 0})
+            self._kr_drawbar:set_attach(self.object, "", {x = 0, y = rod_y, z = attach_z}, {x = 0, y = deg, z = 0})
+        end
+    elseif self._kr_drawbar and self._kr_drawbar:get_luaentity() then
+        self._kr_drawbar:set_detach()
+        self._kr_drawbar:remove()
+        self._kr_drawbar = nil
+    end
+
+    -- 2. Hanging Crimson/Copper/Charcoal Brake Hoses & Wires (strictly below floor, well above rails)
+    if CONFIG.ENABLE_COUPLER_CABLES then
+        local cable_y = 3.6 -- Sags from +0.36 down to +0.02 (below +0.50 floor, well above -0.35 rail)
+        if not self._kr_cables or not self._kr_cables:get_luaentity() then
+            local cb = core.add_entity(p1, ENT_BOGIE_PART)
+            if cb then
+                local cle = cb:get_luaentity()
+                if cle then cle.parent_obj = self.object end
+                cb:set_properties({
+                    mesh             = "kinetica_rails_coupler_cables.obj",
+                    textures         = {"kinetica_rails_cables.png"},
+                    visual_size      = {x = 10, y = 10, z = gap * 10},
+                    backface_culling = false,
+                })
+                cb:set_attach(self.object, "", {x = 0, y = cable_y, z = attach_z}, {x = 0, y = deg, z = 0})
+                self._kr_cables = cb
+                dirty = true
+            end
+        elseif dirty then
+            self._kr_cables:set_properties({visual_size = {x = 10, y = 10, z = gap * 10}})
+            self._kr_cables:set_attach(self.object, "", {x = 0, y = cable_y, z = attach_z}, {x = 0, y = deg, z = 0})
+        end
+    elseif self._kr_cables and self._kr_cables:get_luaentity() then
+        self._kr_cables:set_detach()
+        self._kr_cables:remove()
+        self._kr_cables = nil
+    end
+
+    if dirty then
+        self._kr_db_yaw        = deg
+        self._kr_db_gap        = gap
+        self._kr_db_sign       = sign1
+        self._kr_last_next_wid = next_wid
+    end
+end
+
+-- Public helper invoked by coupler.lua so coupling/decoupling while stopped updates immediately
+function kinetica_rails.refresh_train_couplers(train_id)
+    local train = train_id and advtrains.trains and advtrains.trains[train_id]
+    if not train or not train.trainparts then return end
+    for _, wid in ipairs(train.trainparts) do
+        local wle = advtrains.get_wagon_entity(wid)
+        local wdata = advtrains.wagons and advtrains.wagons[wid]
+        if wle and wdata and kinetica_rails.is_kinetica_wagon_type(wdata.type) then
+            wle._kr_last_next_wid = "__refresh__"
+            wle._kr_db_yaw = nil
+            local wyaw = (wle.object and wle.object:get_yaw()) or wle.old_yaw or 0
+            step_live_drawbar(wle, wdata, train, wyaw)
+        end
+    end
+end
+
+-- ============================================================================
+-- MASSIVE SPEED-REACTIVE TRAIN CHIMNEY SMOKE (8-Frame Pixel-Art Sprite Sheet)
+-- ============================================================================
+local function has_player_within(pos, radius)
+    local r2 = radius * radius
+    for _, p in ipairs(core.get_connected_players()) do
+        local pp = p:get_pos()
+        if pp then
+            local dx, dy, dz = pp.x - pos.x, pp.y - pos.y, pp.z - pos.z
+            if (dx * dx + dy * dy + dz * dz) <= r2 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function has_active_chimneys(data)
+    if not CONFIG.ENABLE_CHIMNEY_SMOKE then return false end
+    local kd = data and data.kinetica_data
+    if not kd or not kd.chimneys or #kd.chimneys == 0 then return false end
+    for _, ch in ipairs(kd.chimneys) do
+        if ch.mode ~= "off" then return true end
+    end
+    return false
+end
+
+local function step_chimney_smoke(self, dt, data, train, wagon_yaw)
+    if not has_active_chimneys(data) then return end
+    local pos = self.object:get_pos()
+    if not pos then return end
+
+    local raw_vel   = train.velocity or 0
+    local speed     = math.abs(raw_vel)
+    local lever     = train.lever or 3
+    local intensity = CONFIG.SMOKE_INTENSITY or 1.0
+    local hard_acc  = (lever == 4)
+    local coasting  = (speed >= 0.2 and lever <= 2)
+
+    -- Dynamic emission cadence: slow idle wisps -> heavy rhythmic chugs -> continuous towering plume
+    local interval
+    if speed < 0.2 then
+        interval = 0.42
+    elseif coasting then
+        interval = 0.30
+    else
+        local speed_frac = clamp(speed / (CONFIG.TRAIN_MAX_SPEED or 15), 0.0, 1.0)
+        interval = 0.22 - speed_frac * 0.14
+        if hard_acc then interval = interval * 0.72 end
+    end
+    interval = math.max(0.055, interval / intensity)
+
+    self._kr_smoke_acc = (self._kr_smoke_acc or 0) + dt
+    if self._kr_smoke_acc < interval then return end
+    self._kr_smoke_acc = 0
+
+    if not has_player_within(pos, CONFIG.SMOKE_VIEW_DIST or 56) then return end
+
+    local kd    = data.kinetica_data
+    local y_off = (kd and kd.y_shift ~= nil) and kd.y_shift or CONFIG.BOGIE_Y_VISUAL_OFFSET
+
+    -- Advance rhythmic locomotive "chug" phase with distance traveled
+    self._kr_chug_phase = ((self._kr_chug_phase or 0) + math.max(0.35, speed * interval * 2.2)) % (math.pi * 2)
+    local chug_boost = (hard_acc and speed >= 0.2 and speed < 9.0)
+        and math.max(0, math.sin(self._kr_chug_phase)) or 0.0
+
+    -- Direction opposite travel so plume sweeps dramatically over the train roof at speed
+    local dir_sign = (data and data.wagon_flipped) and -1 or 1
+    local travel_sign = (raw_vel * dir_sign >= 0) and 1 or -1
+    local fx = -math.sin(wagon_yaw) * travel_sign
+    local fz =  math.cos(wagon_yaw) * travel_sign
+    local speed_frac = clamp(speed / (CONFIG.TRAIN_MAX_SPEED or 15), 0.0, 1.0)
+
+    for _, ch in ipairs(kd.chimneys) do
+        if ch.mode ~= "off" then
+            local mouth = local_to_wagon_world(pos, wagon_yaw, ch.x, ch.y + y_off + 0.74, ch.z)
+            local tex = (ch.mode == "white")
+                and "kinetica_rails_smoke_sheet.png^[colorize:#E8EEF2:215"
+                or  "kinetica_rails_smoke_sheet.png"
+
+            -- Compute puff count, cloud scale, upward blast & drag for massive heavy-train feel
+            local count = 1
+            local min_sz, max_sz, vy_min, vy_max, exp_min, exp_max
+            if speed < 0.2 then
+                -- Idling at station: slow heavy charcoal wisps
+                min_sz, max_sz   = 5.2, 7.6
+                vy_min, vy_max   = 1.5, 2.3
+                exp_min, exp_max = 2.4, 3.2
+            elseif coasting then
+                -- Braking / coasting: thinner wisps
+                min_sz, max_sz   = 4.8, 7.0
+                vy_min, vy_max   = 1.8, 2.8
+                exp_min, exp_max = 1.8, 2.5
+            else
+                -- Under steam / cruising: massive billowing coal smoke scaling with speed & chug
+                if (hard_acc and chug_boost > 0.55) or speed_frac > 0.55 then
+                    count = (intensity >= 1.35) and 3 or 2
+                end
+                min_sz  = 7.5 + speed_frac * 4.5 + chug_boost * 2.2
+                max_sz  = 11.0 + speed_frac * 5.0 + chug_boost * 3.0
+                vy_min  = 2.6 + speed_frac * 1.6 + chug_boost * 1.4
+                vy_max  = 4.0 + speed_frac * 2.0 + chug_boost * 1.8
+                exp_min = 2.4 + speed_frac * 0.6
+                exp_max = 3.4 + speed_frac * 0.8
+            end
+
+            for _ = 1, count do
+                local exptime = exp_min + math.random() * (exp_max - exp_min)
+                local size    = min_sz + math.random() * (max_sz - min_sz)
+                local slip    = speed * (0.24 + math.random() * 0.14)
+                local spread  = 0.35 + speed_frac * 0.45
+                core.add_particle({
+                    pos = {
+                        x = mouth.x + (math.random() - 0.5) * 0.22,
+                        y = mouth.y + math.random() * 0.12,
+                        z = mouth.z + (math.random() - 0.5) * 0.22,
+                    },
+                    velocity = {
+                        x = -fx * slip + (math.random() - 0.5) * spread,
+                        y = vy_min + math.random() * (vy_max - vy_min),
+                        z = -fz * slip + (math.random() - 0.5) * spread,
+                    },
+                    acceleration = {
+                        x = -fx * (0.35 + speed_frac * 0.6) + (math.random() - 0.5) * 0.25,
+                        y = 0.28 + speed_frac * 0.22,
+                        z = -fz * (0.35 + speed_frac * 0.6) + (math.random() - 0.5) * 0.25,
+                    },
+                    expirationtime = exptime,
+                    size = size,
+                    collisiondetection = false,
+                    vertical = false,
+                    texture = tex,
+                    animation = {
+                        type     = "vertical_frames",
+                        aspect_w = 32,
+                        aspect_h = 32,
+                        length   = exptime + 0.05,
+                    },
+                })
+            end
         end
     end
 end
@@ -1835,11 +2528,12 @@ local function step_bogie_animations(self, dtime, data, train)
     if not train or not self._kr_bogies or #self._kr_bogies == 0 then return end
     if not self.old_yaw then return end
 
-    local raw_vel   = train.velocity or 0
-    local speed     = math.abs(raw_vel)
-    local is_dual   = (#self._kr_bogies > 1)
-    local wagon_yaw = self.old_yaw
-    local yaw_moved = (self._kr_last_wagon_yaw == nil) or (math.abs(wagon_yaw - self._kr_last_wagon_yaw) > 1e-3)
+    local raw_vel      = train.velocity or 0
+    local speed        = math.abs(raw_vel)
+    local track_curves = (#self._kr_bogies > 1)
+        or (#self._kr_bogies == 1 and math.abs(self._kr_bogies[1].z_off or 0) > 0.25)
+    local wagon_yaw    = self.old_yaw
+    local yaw_moved    = (self._kr_last_wagon_yaw == nil) or (math.abs(wagon_yaw - self._kr_last_wagon_yaw) > 1e-3)
 
     local has_occupants = (data and data.seatp and next(data.seatp) ~= nil)
     if not has_occupants then
@@ -1872,12 +2566,22 @@ local function step_bogie_animations(self, dtime, data, train)
         end
     end
 
-    if speed < 0.02 and self._kr_init_aligned and not yaw_moved and not has_occupants and not door_active then
+    local expected_next = (data and data.pos_in_trainparts and train.trainparts)
+        and train.trainparts[data.pos_in_trainparts + 1] or nil
+    local missing_rod = expected_next and CONFIG.ENABLE_DRAWBAR
+        and (not self._kr_drawbar or not self._kr_drawbar:get_luaentity())
+    local missing_cab = expected_next and CONFIG.ENABLE_COUPLER_CABLES
+        and (not self._kr_cables or not self._kr_cables:get_luaentity())
+    local coupler_dirty = (expected_next ~= self._kr_last_next_wid) or missing_rod or missing_cab
+
+    local chimney_active = has_active_chimneys(data)
+    if speed < 0.02 and self._kr_init_aligned and not yaw_moved and not has_occupants
+       and not door_active and not chimney_active and not coupler_dirty then
         return
     end
 
     self._kr_anim_acc = (self._kr_anim_acc or 0) + dtime
-    if self._kr_anim_acc < CONFIG.ANIM_STEP_SEC and self._kr_init_aligned and not yaw_moved then return end
+    if self._kr_anim_acc < CONFIG.ANIM_STEP_SEC and self._kr_init_aligned and not yaw_moved and not coupler_dirty then return end
     local dt = self._kr_anim_acc
     self._kr_anim_acc = 0
 
@@ -1887,21 +2591,29 @@ local function step_bogie_animations(self, dtime, data, train)
     if door_active then
         step_sliding_doors(self, dt, data, train)
     end
-    if speed >= 0.02 or not self._kr_init_aligned or yaw_moved then
+    if speed >= 0.02 or not self._kr_init_aligned or yaw_moved or coupler_dirty then
         step_live_drawbar(self, data, train, wagon_yaw)
+    end
+    if chimney_active then
+        step_chimney_smoke(self, dt, data, train, wagon_yaw)
     end
 
     local dir_sign   = (data and data.wagon_flipped) and -1 or 1
-    local center_idx = (is_dual and train.path and data and data.pos_in_train)
+    local center_idx = (track_curves and train.path and data and data.pos_in_train)
         and advtrains.path_get_index_by_offset(train, train.index, -data.pos_in_train) or nil
 
+    -- Track curves independently for all 1..N bogies on the carriage
     for _, bogie in ipairs(self._kr_bogies) do
         local vdef = bogie.vdef
         local wrad = vdef.wheel_r or 0.42
 
-        if is_dual and center_idx and bogie.pivot and bogie.pivot:get_luaentity() then
-            local b_idx = advtrains.path_get_index_by_offset(train, center_idx, bogie.z_off * dir_sign)
-            local _, b_yaw = advtrains.path_get_interpolated(train, b_idx)
+        if track_curves and center_idx and bogie.pivot and bogie.pivot:get_luaentity() then
+            local b_idx = advtrains.path_get_index_by_offset(train, center_idx, (bogie.z_off or 0) * dir_sign)
+            local b_yaw = nil
+            if b_idx then
+                local _, yaw_at_b = advtrains.path_get_interpolated(train, b_idx)
+                b_yaw = yaw_at_b
+            end
             if b_yaw then
                 if data.wagon_flipped then b_yaw = b_yaw + math.pi end
                 local dy = b_yaw - wagon_yaw
@@ -1910,7 +2622,7 @@ local function step_bogie_animations(self, dtime, data, train)
                 local deg = math.max(-45, math.min(45, -dy * (180 / math.pi)))
                 if not self._kr_init_aligned or math.abs(deg - (bogie.last_yaw or 0)) > 0.25 then
                     bogie.last_yaw = deg
-                    bogie.pivot:set_attach(self.object, "", {x = 0, y = 0, z = bogie.z_off * 10}, {x = 0, y = deg, z = 0})
+                    bogie.pivot:set_attach(self.object, "", {x = 0, y = 0, z = (bogie.z_off or 0) * 10}, {x = 0, y = deg, z = 0})
                 end
             end
         end
@@ -1961,16 +2673,7 @@ local function step_bogie_animations(self, dtime, data, train)
                 texture = "kinetica_rails_spark.png",
             })
         end
-        if CONFIG.ENABLE_LOCO_STEAM and self.is_locomotive and lever == 4 and speed > 0.2 then
-            core.add_particle({
-                pos = {x = pos.x + (math.random() - 0.5) * 0.4, y = pos.y + 2.6, z = pos.z + (math.random() - 0.5) * 0.4},
-                velocity = {x = (math.random() - 0.5) * 0.4, y = 1.4 + math.random() * 0.6, z = (math.random() - 0.5) * 0.4},
-                acceleration = {x = 0, y = 0.3, z = 0},
-                expirationtime = 1.1,
-                size = 3.2,
-                texture = "kinetica_rails_steam.png",
-            })
-        end
+
     end
 end
 
@@ -2083,14 +2786,12 @@ local function register_bogie_prototype(is_loco, span)
             if not data then return end
             local pname = clicker:get_player_name()
 
-            -- 1. Check if player aimed directly at ANY passenger cushion or Train Controls
             local hit_idx, hit_loc = find_raycasted_seat_index(self, clicker)
             if hit_idx then
                 handle_seat_click(self, clicker, hit_idx, hit_loc)
                 return
             end
 
-            -- 2. If already seated on this wagon and clicked non-seat area, don't open AdvTrains menu accidentally
             local cur = self:get_seatno(pname)
             if cur then
                 if clicker:get_player_control().sneak then
@@ -2101,13 +2802,15 @@ local function register_bogie_prototype(is_loco, span)
                 return
             end
 
-            -- 3. Boarding from outside / Cabin Walk Mode: pick first free seat
             local kd = data.kinetica_data
             local max_s = (kd and kd.seats and #kd.seats > 0) and math.min(#kd.seats, CONFIG.MAX_SEATS_PER_CARRIAGE) or #self.seats
             data.seatp = data.seatp or {}
             for i = 1, max_s do
                 if not data.seatp[i] then
-                    if active_walkers[pname] then active_walkers[pname] = nil end
+                    if active_walkers[pname] then
+                        destroy_walk_mount(active_walkers[pname])
+                        active_walkers[pname] = nil
+                    end
                     self:get_on(clicker, i)
                     return
                 end
@@ -2124,6 +2827,7 @@ local function register_bogie_prototype(is_loco, span)
 
             local pname = clicker:get_player_name()
             if active_walkers[pname] then
+                destroy_walk_mount(active_walkers[pname])
                 active_walkers[pname] = nil
             end
             local oldno = self:get_seatno(pname)
@@ -2148,10 +2852,11 @@ local function register_bogie_prototype(is_loco, span)
                 seat_loc = {x = r.x, y = r.y, z = r.z}
             end
 
+            local cushion_y = seat_loc.y + y_off
             attach_player_via_mount(
                 self, clicker, pname,
-                seat_loc.x, seat_loc.y + CONFIG.SEAT_BODY_Y_OFFSET + y_off, seat_loc.z,
-                nil, nil, "sit", 1
+                seat_loc.x, cushion_y + get_seat_body_y_offset(), seat_loc.z,
+                cushion_y, "sit", 1
             )
         end,
 
@@ -2160,21 +2865,17 @@ local function register_bogie_prototype(is_loco, span)
             if not data or not data.seatp or not data.seatp[seatno] then return end
             local pname = data.seatp[seatno]
             local clicker = core.get_player_by_name(pname)
+            local train = data.train_id and advtrains.trains[data.train_id]
+            local m = player_mounts[pname]
+
             advtrains.player_to_train_mapping[pname] = nil
             advtrains.clear_driver_hud(pname)
             data.seatp[seatno] = nil
             if self.seatpc then self.seatpc[seatno] = nil end
-            local m = player_mounts[pname]
-            local exit_pos = nil
-            local wpos = self.object and self.object:get_pos()
-            local yaw  = (self.object and self.object:get_yaw()) or self.old_yaw or 0
-            if wpos and m then
-                exit_pos = local_to_wagon_world(wpos, yaw, m.seat_lx, m.seat_ly + 0.30, m.seat_lz)
-            elseif wpos then
-                exit_pos = {x = wpos.x, y = wpos.y + 1.2, z = wpos.z}
-            end
 
+            local exit_pos = resolve_safe_get_off_pos(self, data, train, m)
             remove_player_mount(pname, clicker)
+
             if clicker and exit_pos then
                 clicker:set_pos(exit_pos)
             end
